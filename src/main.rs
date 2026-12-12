@@ -5,9 +5,9 @@ mod mastermind;
 mod models;
 
 use axum::{
-    http::{header, HeaderValue, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use clap::Parser;
@@ -154,6 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/health-connect/status", get(api::health_connect_status_handler))
         .route("/api/media/*path", get(api::media_file_handler))
         .route("/api/sync", get(api::sync_get_handler).post(api::sync_post_handler))
+        .route("/api/food-logs/:id", delete(api::delete_food_log_handler))
         .route("/api/mastermind/recommend", post(api::mastermind_recommend_handler))
         .route("/api/backup/export", get(api::backup_export_handler))
         .route("/api/backup/import", post(api::backup_import_handler))
@@ -177,8 +178,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Serve static embedded assets with SPA client routing fallback to index.html
-async fn static_asset_handler(uri: Uri) -> Response {
+/// Serve static embedded assets with HTTP Range support and SPA fallback to index.html
+async fn static_asset_handler(uri: Uri, headers: HeaderMap) -> Response {
     let mut path = uri.path().trim_start_matches('/').to_string();
 
     if path.is_empty() {
@@ -188,10 +189,59 @@ async fn static_asset_handler(uri: Uri) -> Response {
     // Try finding exact file
     if let Some(content) = DistAsset::get(&path) {
         let mime = mime_guess::from_path(&path).first_or_octet_stream();
+        let bytes = content.data.as_ref();
+        let total = bytes.len();
+
+        if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+            if let Some(spec) = range_val.strip_prefix("bytes=") {
+                if let Some((start_str, end_str)) = spec.split_once('-') {
+                    if let Ok(start) = start_str.trim().parse::<usize>() {
+                        if start < total {
+                            let end = if end_str.trim().is_empty() {
+                                total - 1
+                            } else {
+                                end_str
+                                    .trim()
+                                    .parse::<usize>()
+                                    .unwrap_or(total - 1)
+                                    .min(total - 1)
+                            };
+                            if start <= end {
+                                let slice = bytes[start..=end].to_vec();
+                                return (
+                                    StatusCode::PARTIAL_CONTENT,
+                                    [
+                                        (header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap()),
+                                        (header::ACCEPT_RANGES, HeaderValue::from_static("bytes")),
+                                        (
+                                            header::CONTENT_RANGE,
+                                            HeaderValue::from_str(&format!("bytes {}-{}/{}", start, end, total)).unwrap(),
+                                        ),
+                                        (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable")),
+                                    ],
+                                    slice,
+                                )
+                                    .into_response();
+                            }
+                        }
+                    }
+                    return (
+                        StatusCode::RANGE_NOT_SATISFIABLE,
+                        [(
+                            header::CONTENT_RANGE,
+                            HeaderValue::from_str(&format!("bytes */{}", total)).unwrap(),
+                        )],
+                    )
+                        .into_response();
+                }
+            }
+        }
+
         return (
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap()),
+                (header::ACCEPT_RANGES, HeaderValue::from_static("bytes")),
                 (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable")),
             ],
             content.data,

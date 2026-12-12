@@ -1,7 +1,7 @@
 import { ServerHealth, SyncPayload } from '../types';
 import { localDB } from './db';
 
-const AUTH_TOKEN_KEY = 'bugar_auth_token';
+const PIN_TOKEN_KEY = 'bugar_pin_token';
 const SERVER_URL_KEY = 'bugar_server_url';
 
 export interface SyncState {
@@ -32,7 +32,8 @@ class SyncService {
   }
 
   setServerUrl(url: string) {
-    this.serverUrl = url.replace(/\/+$/, '');
+    const cleaned = url.trim().replace(/\/+$/, '');
+    this.serverUrl = cleaned || (typeof window !== 'undefined' ? window.location.origin : '');
     localStorage.setItem(SERVER_URL_KEY, this.serverUrl);
     this.checkHealth();
   }
@@ -42,15 +43,24 @@ class SyncService {
   }
 
   getAuthToken(): string | null {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null;
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(PIN_TOKEN_KEY) : null;
   }
 
   setAuthToken(token: string | null) {
     if (token) {
-      localStorage.setItem(AUTH_TOKEN_KEY, token);
+      localStorage.setItem(PIN_TOKEN_KEY, token);
     } else {
-      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(PIN_TOKEN_KEY);
     }
+  }
+
+  private buildHeaders(extra?: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = { ...extra };
+    const pinToken = this.getAuthToken();
+    if (pinToken) {
+      headers['Authorization'] = `Bearer ${pinToken}`;
+    }
+    return headers;
   }
 
   subscribe(listener: (state: SyncState) => void): () => void {
@@ -63,7 +73,7 @@ class SyncService {
 
   private notify() {
     for (const l of this.listeners) {
-      l(this.state);
+      l({ ...this.state });
     }
   }
 
@@ -78,19 +88,20 @@ class SyncService {
   async checkHealth(): Promise<ServerHealth | null> {
     try {
       const res = await fetch(`${this.serverUrl}/api/health`, {
-        headers: { 'Accept': 'application/json' },
+        headers: { Accept: 'application/json' },
       });
       if (res.ok) {
         const health: ServerHealth = await res.json();
         this.state.serverHealth = health;
         this.state.isOnline = true;
+        this.state.errorMessage = null;
         this.notify();
         return health;
       }
     } catch {
-      // Server unreachable, fallback to offline
       this.state.serverHealth = null;
     }
+    this.notify();
     return null;
   }
 
@@ -104,16 +115,16 @@ class SyncService {
       const data = await res.json();
       if (data.success && data.token) {
         this.setAuthToken(data.token);
-        this.checkHealth();
+        await this.checkHealth();
         return { success: true, message: data.message };
       }
       return { success: false, message: data.message || 'PIN salah.' };
-    } catch (e) {
-      return { success: false, message: 'Tidak dapat menghubungi server ODROID-C2.' };
+    } catch {
+      return { success: false, message: 'Tidak dapat menghubungi server.' };
     }
   }
 
-  async syncNow(): Promise<boolean> {
+  async syncNow(userId?: string): Promise<boolean> {
     if (this.state.isSyncing) return false;
 
     this.state.isSyncing = true;
@@ -121,16 +132,9 @@ class SyncService {
     this.notify();
 
     try {
-      const token = this.getAuthToken();
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-
-      // Step 1: Send local snapshot to server
+      const headers = this.buildHeaders({ 'Content-Type': 'application/json' });
       const localPayload: SyncPayload = await localDB.getFullSyncPayload();
+
       const pushRes = await fetch(`${this.serverUrl}/api/sync`, {
         method: 'POST',
         headers,
@@ -139,14 +143,16 @@ class SyncService {
 
       if (!pushRes.ok) {
         if (pushRes.status === 401) {
-          throw new Error('PIN / Token autentikasi diperlukan.');
+          throw new Error('PIN server diperlukan untuk sinkronisasi.');
         }
-        throw new Error(`Sync Push gagal: HTTP ${pushRes.status}`);
+        throw new Error(`Sinkronisasi gagal (kode ${pushRes.status})`);
       }
 
-      // Step 2: Fetch latest server snapshot
-      const pullRes = await fetch(`${this.serverUrl}/api/sync`, {
-        headers,
+      const query = userId && userId !== 'default-user'
+        ? `?user_id=${encodeURIComponent(userId)}`
+        : '';
+      const pullRes = await fetch(`${this.serverUrl}/api/sync${query}`, {
+        headers: this.buildHeaders({ Accept: 'application/json' }),
       });
 
       if (pullRes.ok) {
@@ -159,7 +165,7 @@ class SyncService {
       await this.checkHealth();
       return true;
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Koneksi sync gagal';
+      const msg = e instanceof Error ? e.message : 'Koneksi sinkronisasi gagal';
       this.state.errorMessage = msg;
       return false;
     } finally {
@@ -168,37 +174,90 @@ class SyncService {
     }
   }
 
+  async deleteFoodLogRemote(id: string): Promise<void> {
+    try {
+      await fetch(`${this.serverUrl}/api/food-logs/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: this.buildHeaders(),
+      });
+    } catch {
+      // Offline deletion remains valid locally
+    }
+  }
+
   async getHddStatus(): Promise<import('../types').HddStatus | null> {
     try {
       const res = await fetch(`${this.serverUrl}/api/hdd/status`, {
-        headers: { 'Accept': 'application/json' },
+        headers: { Accept: 'application/json' },
       });
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {
-      console.warn('Error fetching HDD status:', e);
+    } catch {
+      // Server unreachable
     }
     return null;
   }
 
   async triggerHddBackup(): Promise<{ success: boolean; message: string }> {
     try {
-      const token = this.getAuthToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
       const res = await fetch(`${this.serverUrl}/api/hdd/backup`, {
         method: 'POST',
-        headers,
+        headers: this.buildHeaders({ 'Content-Type': 'application/json' }),
       });
 
       if (res.ok) {
-        return { success: true, message: 'Cadangan data berhasil disimpan ke /mnt/hdd1/bugar/' };
+        return { success: true, message: 'Cadangan data berhasil disimpan ke penyimpanan eksternal server.' };
       }
-      return { success: false, message: `Gagal menulis cadangan ke HDD (HTTP ${res.status})` };
-    } catch (e) {
-      return { success: false, message: 'Tidak dapat menghubungi server ODROID-C2' };
+      if (res.status === 401) {
+        return { success: false, message: 'Masukkan PIN server terlebih dahulu untuk mencadangkan data.' };
+      }
+      return { success: false, message: `Gagal menulis cadangan ke HDD (kode ${res.status})` };
+    } catch {
+      return { success: false, message: 'Tidak dapat menghubungi server lokal.' };
+    }
+  }
+
+  async exportBackupFile(): Promise<{ success: boolean; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/backup/export`, {
+        headers: this.buildHeaders(),
+      });
+
+      if (res.status === 401) {
+        return { success: false, message: 'Masukkan PIN server terlebih dahulu sebelum mengekspor berkas.' };
+      }
+      if (!res.ok) {
+        return { success: false, message: `Gagal mengunduh cadangan dari server (kode ${res.status}).` };
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bugar-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return { success: true, message: 'Berkas cadangan berhasil diunduh.' };
+    } catch {
+      // Fallback: export directly from IndexedDB so offline export also works!
+      try {
+        const localPayload = await localDB.getFullSyncPayload();
+        const blob = new Blob([JSON.stringify(localPayload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `bugar-lokal-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        return { success: true, message: 'Server tidak terjangkau, cadangan lokal dari perangkat berhasil diunduh.' };
+      } catch {
+        return { success: false, message: 'Gagal membuat berkas cadangan.' };
+      }
     }
   }
 
@@ -207,26 +266,26 @@ class SyncService {
     replaceAll: boolean
   ): Promise<{ success: boolean; message: string }> {
     try {
-      const token = this.getAuthToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
       const res = await fetch(`${this.serverUrl}/api/backup/import`, {
         method: 'POST',
-        headers,
+        headers: this.buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           replace_all: replaceAll,
           payload,
         }),
       });
 
+      if (res.status === 401) {
+        return { success: false, message: 'PIN server diperlukan untuk memulihkan ke server.' };
+      }
+
       const data = await res.json();
       if (res.ok && data.success) {
         return { success: true, message: data.message };
       }
-      return { success: false, message: data.message || 'Gagal memproses file backup' };
-    } catch (e) {
-      return { success: false, message: 'Gagal menghubungi server untuk impor backup' };
+      return { success: false, message: data.message || 'Gagal memproses berkas cadangan.' };
+    } catch {
+      return { success: false, message: 'Server tidak terjangkau. Data tetap dipulihkan ke penyimpanan lokal perangkat.' };
     }
   }
 }

@@ -1,6 +1,8 @@
 export type GoalType = 'fat_loss' | 'maintenance' | 'muscle_gain';
 export type GenderType = 'male' | 'female';
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export type ThemeMode = 'light' | 'dark';
+export type MainTab = 'today' | 'nutrition' | 'workout' | 'profile' | 'settings';
 
 export interface UserProfile {
   id: string;
@@ -70,6 +72,15 @@ export interface WorkoutLog {
   total_volume_kg: number;
   notes?: string;
   is_pr: boolean;
+  updated_at: number;
+}
+
+export interface CustomRoutine {
+  id: string;
+  name: string;
+  focus: string;
+  exercises: string[];
+  notes?: string;
   updated_at: number;
 }
 

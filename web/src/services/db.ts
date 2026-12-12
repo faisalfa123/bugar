@@ -7,11 +7,12 @@ import {
   BodyMetricLog,
   DailyHabitLog,
   FoodItem,
-  SyncPayload
+  CustomRoutine,
+  SyncPayload,
 } from '../types';
 
 const DB_NAME = 'bugar_offline_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 class BugarIndexedDB {
   private dbPromise: Promise<IDBDatabase> | null = null;
@@ -52,6 +53,9 @@ class BugarIndexedDB {
           }
           if (!db.objectStoreNames.contains('custom_foods')) {
             db.createObjectStore('custom_foods', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('custom_routines')) {
+            db.createObjectStore('custom_routines', { keyPath: 'id' });
           }
         };
 
@@ -95,6 +99,17 @@ class BugarIndexedDB {
     });
   }
 
+  private async clearStore(storeName: string): Promise<void> {
+    const db = await this.getDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.clear();
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
   // Profile methods
   async getProfile(): Promise<UserProfile | null> {
     const list = await this.getAll<UserProfile>('user_profiles');
@@ -106,12 +121,17 @@ class BugarIndexedDB {
   }
 
   // Food log methods
-  async getFoodLogs(date?: string): Promise<FoodLog[]> {
+  async getAllFoodLogs(): Promise<FoodLog[]> {
     const list = await this.getAll<FoodLog>('food_logs');
+    return list.sort((a, b) => b.updated_at - a.updated_at);
+  }
+
+  async getFoodLogs(date?: string): Promise<FoodLog[]> {
+    const list = await this.getAllFoodLogs();
     if (date) {
       return list.filter(item => item.date === date);
     }
-    return list.sort((a, b) => b.updated_at - a.updated_at);
+    return list;
   }
 
   async saveFoodLog(log: FoodLog): Promise<void> {
@@ -130,6 +150,20 @@ class BugarIndexedDB {
 
   async saveWorkoutLog(log: WorkoutLog): Promise<void> {
     await this.put('workout_logs', log);
+  }
+
+  // Custom workout routines
+  async getCustomRoutines(): Promise<CustomRoutine[]> {
+    const list = await this.getAll<CustomRoutine>('custom_routines');
+    return list.sort((a, b) => b.updated_at - a.updated_at);
+  }
+
+  async saveCustomRoutine(routine: CustomRoutine): Promise<void> {
+    await this.put('custom_routines', routine);
+  }
+
+  async deleteCustomRoutine(id: string): Promise<void> {
+    await this.delete('custom_routines', id);
   }
 
   // Cardio log methods
@@ -155,7 +189,7 @@ class BugarIndexedDB {
   // Body metric methods
   async getBodyMetricLogs(): Promise<BodyMetricLog[]> {
     const list = await this.getAll<BodyMetricLog>('body_metric_logs');
-    return list.sort((a, b) => a.date.localeCompare(b.date));
+    return list.sort((a, b) => a.date.localeCompare(b.date) || a.updated_at - b.updated_at);
   }
 
   async saveBodyMetricLog(log: BodyMetricLog): Promise<void> {
@@ -163,12 +197,17 @@ class BugarIndexedDB {
   }
 
   // Daily habit methods
-  async getDailyHabitLogs(date?: string): Promise<DailyHabitLog[]> {
+  async getAllDailyHabitLogs(): Promise<DailyHabitLog[]> {
     const list = await this.getAll<DailyHabitLog>('daily_habit_logs');
+    return list.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  async getDailyHabitLogs(date?: string): Promise<DailyHabitLog[]> {
+    const list = await this.getAllDailyHabitLogs();
     if (date) {
       return list.filter(item => item.date === date);
     }
-    return list.sort((a, b) => b.date.localeCompare(a.date));
+    return list;
   }
 
   async saveDailyHabitLog(log: DailyHabitLog): Promise<void> {
@@ -182,6 +221,19 @@ class BugarIndexedDB {
 
   async saveCustomFood(food: FoodItem): Promise<void> {
     await this.put('custom_foods', food);
+  }
+
+  // Clear synced tables before full clean replacement
+  async clearForReplace(): Promise<void> {
+    await Promise.all([
+      this.clearStore('user_profiles'),
+      this.clearStore('food_logs'),
+      this.clearStore('workout_logs'),
+      this.clearStore('cardio_logs'),
+      this.clearStore('fat_burner_logs'),
+      this.clearStore('body_metric_logs'),
+      this.clearStore('daily_habit_logs'),
+    ]);
   }
 
   // Export full snapshot for sync

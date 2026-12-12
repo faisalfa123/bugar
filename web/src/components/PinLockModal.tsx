@@ -1,18 +1,31 @@
 import React, { useState } from 'react';
-import { Lock, Delete, ShieldCheck, AlertCircle } from 'lucide-react';
+import { Lock, Backspace, Warning } from '@phosphor-icons/react';
 import { syncService } from '../services/syncService';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface PinLockModalProps {
   isOpen: boolean;
   onSuccess: () => void;
+  onClose?: () => void;
 }
 
-export const PinLockModal: React.FC<PinLockModalProps> = ({ isOpen, onSuccess }) => {
+export const PinLockModal: React.FC<PinLockModalProps> = ({ isOpen, onSuccess, onClose }) => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  if (!isOpen) return null;
+  const attemptVerify = async (code: string) => {
+    setLoading(true);
+    const result = await syncService.verifyPin(code);
+    setLoading(false);
+    if (result.success) {
+      setPin('');
+      onSuccess();
+    } else if (code.length >= 6) {
+      setError(result.message);
+      setPin('');
+    }
+  };
 
   const handleDigit = (d: string) => {
     if (pin.length < 6) {
@@ -20,100 +33,85 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({ isOpen, onSuccess })
       setPin(nextPin);
       setError(null);
       if (nextPin.length >= 4) {
-        // Auto-attempt when 4 or 6 digits
         attemptVerify(nextPin);
       }
     }
   };
 
-  const handleDelete = () => {
-    setPin(prev => prev.slice(0, -1));
-    setError(null);
-  };
-
-  const attemptVerify = async (code: string) => {
-    setLoading(true);
-    const result = await syncService.verifyPin(code);
-    setLoading(false);
-    if (result.success) {
-      onSuccess();
-    } else {
-      if (code.length >= 6) {
-        setError(result.message);
-        setPin('');
-      }
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-obsidian/90 backdrop-blur-xl">
-      <div className="w-full max-w-xs rounded-3xl glass-panel p-6 border border-slate-700/60 shadow-2xl text-center">
-        <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-slate-950 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-          <Lock size={26} />
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose || onSuccess}
+      title="PIN Akses Server"
+      subtitle="Masukkan PIN bila server lokal Anda dilindungi kata sandi"
+      maxWidthClass="sm:max-w-xs"
+    >
+      <div className="text-center space-y-4">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-soft text-brand-on-soft flex items-center justify-center">
+          <Lock size={24} weight="bold" aria-hidden="true" />
         </div>
 
-        <h2 className="text-xl font-extrabold text-white tracking-tight">Kunci Akses BUGAR</h2>
-        <p className="text-xs text-slate-400 mt-1 mb-5">Masukkan PIN keamanan edge server ODROID-C2</p>
-
-        {/* PIN Dots Display */}
-        <div className="flex justify-center items-center gap-3 mb-6">
-          {[0, 1, 2, 3, 4, 5].map(idx => (
+        <div className="flex justify-center items-center gap-3" aria-label={`PIN terisi ${pin.length} digit`}>
+          {[0, 1, 2, 3, 4, 5].map((idx) => (
             <div
               key={idx}
-              className={`w-3.5 h-3.5 rounded-full transition-all duration-200 ${
-                idx < pin.length
-                  ? 'bg-emerald-400 scale-110 shadow-sm shadow-emerald-400'
-                  : 'bg-slate-700/60 border border-slate-600/50'
+              className={`w-3.5 h-3.5 rounded-full transition-colors ${
+                idx < pin.length ? 'bg-brand' : 'bg-surface-3 border border-line'
               }`}
             />
           ))}
         </div>
 
         {error && (
-          <div className="flex items-center justify-center gap-1.5 text-xs text-rose-400 mb-3 bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
-            <AlertCircle size={14} />
+          <div className="p-2.5 rounded-xl bg-danger-soft text-danger text-xs font-semibold flex items-center justify-center gap-1.5" role="alert">
+            <Warning size={15} weight="bold" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Numeric Keypad */}
-        <div className="grid grid-cols-3 gap-2.5">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
+        <div className="grid grid-cols-3 gap-2">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
             <button
               key={num}
+              type="button"
               onClick={() => handleDigit(num)}
               disabled={loading}
-              className="h-14 rounded-2xl bg-slate-800/60 hover:bg-slate-700/70 active:bg-emerald-500 active:text-slate-950 text-xl font-bold text-white border border-slate-700/50 transition-all flex items-center justify-center"
+              className="h-14 rounded-2xl bg-surface-2 hover:bg-surface-3 active:bg-primary-soft text-lg font-extrabold text-ink transition-colors flex items-center justify-center"
             >
               {num}
             </button>
           ))}
           <button
-            onClick={() => setPin('')}
-            className="h-14 rounded-2xl bg-slate-900/60 hover:bg-slate-800/60 text-xs font-semibold text-slate-400 flex items-center justify-center"
+            type="button"
+            onClick={() => {
+              setPin('');
+              setError(null);
+            }}
+            className="h-14 rounded-2xl bg-surface-2 hover:bg-surface-3 text-xs font-bold text-ink-2 flex items-center justify-center"
           >
-            Clear
+            Hapus
           </button>
           <button
+            type="button"
             onClick={() => handleDigit('0')}
             disabled={loading}
-            className="h-14 rounded-2xl bg-slate-800/60 hover:bg-slate-700/70 active:bg-emerald-500 active:text-slate-950 text-xl font-bold text-white border border-slate-700/50 transition-all flex items-center justify-center"
+            className="h-14 rounded-2xl bg-surface-2 hover:bg-surface-3 active:bg-primary-soft text-lg font-extrabold text-ink transition-colors flex items-center justify-center"
           >
             0
           </button>
           <button
-            onClick={handleDelete}
-            className="h-14 rounded-2xl bg-slate-900/60 hover:bg-slate-800/60 text-slate-300 flex items-center justify-center"
+            type="button"
+            onClick={() => {
+              setPin((p) => p.slice(0, -1));
+              setError(null);
+            }}
+            aria-label="Hapus satu angka"
+            className="h-14 rounded-2xl bg-surface-2 hover:bg-surface-3 text-ink flex items-center justify-center"
           >
-            <Delete size={20} />
+            <Backspace size={20} weight="bold" aria-hidden="true" />
           </button>
         </div>
-
-        <div className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-          <ShieldCheck size={13} className="text-emerald-500" />
-          <span>Proteksi Sandi Server Lokal</span>
-        </div>
       </div>
-    </div>
+    </BottomSheet>
   );
 };

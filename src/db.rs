@@ -805,4 +805,10 @@ impl Database {
 
         Ok(payload)
     }
+
+    /// Delete a food log entry by ID
+    pub fn delete_food_log(&self, id: &str) -> Result<usize> {
+        let deleted = self.conn.execute("DELETE FROM food_logs WHERE id = ?1", params![id])?;
+        Ok(deleted)
+    }
 }

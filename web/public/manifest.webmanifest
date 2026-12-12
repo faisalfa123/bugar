@@ -1,9 +1,9 @@
 {
-  "name": "BUGAR - Edge Health & Fitness",
+  "name": "BUGAR - Catatan Makan, Latihan, dan Kesehatan Harian",
   "short_name": "BUGAR",
-  "description": "All-in-One Fitness, Nutrition & Fat Burner Edge Client",
-  "theme_color": "#090D16",
-  "background_color": "#090D16",
+  "description": "Aplikasi harian untuk memantau makan, olahraga, air minum, tidur, dan perkembangan tubuh.",
+  "theme_color": "#F44C26",
+  "background_color": "#FFFFFF",
   "display": "standalone",
   "orientation": "portrait-primary",
   "start_url": "/",

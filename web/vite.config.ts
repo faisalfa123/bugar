@@ -7,13 +7,13 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png'],
       manifest: {
-        name: 'BUGAR - Edge Health & Fitness',
+        name: 'BUGAR - Catatan Makan, Latihan, dan Kesehatan Harian',
         short_name: 'BUGAR',
-        description: 'All-in-One Fitness, Nutrition & Fat Burner Edge Client',
-        theme_color: '#090D16',
-        background_color: '#090D16',
+        description: 'Aplikasi harian untuk memantau makan, olahraga, air minum, tidur, dan perkembangan tubuh.',
+        theme_color: '#F44C26',
+        background_color: '#FFFFFF',
         display: 'standalone',
         orientation: 'portrait-primary',
         icons: [
@@ -31,7 +31,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}']
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}']
       }
     })
   ],
@@ -39,7 +39,7 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: 'http://localhost:1200',
         changeOrigin: true
       }
     }

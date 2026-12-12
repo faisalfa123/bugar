@@ -1,17 +1,18 @@
 /**
  * Native Health Bridge Adapter
- * Provides ready-to-use hooks for Apple HealthKit (iOS) & Android Health Connect
- * when bundled with Capacitor.
+ * Ready for Apple HealthKit (iOS) and Google Health Connect (Android) when bundled with Capacitor.
+ * Never returns fabricated metrics in browser/PWA mode.
  */
 
-export interface HealthDataSample {
-  steps: number;
-  activeCaloriesBurned: number;
-  lastUpdated: number;
+export interface HealthSyncResult {
+  available: boolean;
+  steps?: number;
+  activeCaloriesBurned?: number;
+  message: string;
 }
 
 class HealthBridge {
-  private isCapacitorNative: boolean = false;
+  private isCapacitorNative = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -24,37 +25,17 @@ class HealthBridge {
     return this.isCapacitorNative;
   }
 
-  async requestPermissions(): Promise<boolean> {
+  async syncTodayStats(): Promise<HealthSyncResult> {
     if (!this.isCapacitorNative) {
-      console.info('[HealthBridge] Berjalan di mode Web/PWA: Integrasi native dilewati.');
-      return true;
-    }
-
-    try {
-      // Future Capacitor Health Plugin binding (e.g. @capawesome/capacitor-health-connect or @perfood/capacitor-healthkit)
-      console.info('[HealthBridge] Meminta izin akses Apple HealthKit / Google Health Connect...');
-      return true;
-    } catch (e) {
-      console.warn('[HealthBridge] Permintaan izin ditolak:', e);
-      return false;
-    }
-  }
-
-  async queryTodayStats(): Promise<HealthDataSample> {
-    if (!this.isCapacitorNative) {
-      // In PWA / browser mode, return defaults or stored values
       return {
-        steps: 6450,
-        activeCaloriesBurned: 320,
-        lastUpdated: Date.now(),
+        available: false,
+        message: 'Sinkronisasi otomatis Apple Health / Health Connect hanya tersedia saat dijalankan sebagai aplikasi Android/iOS (Capacitor). Di browser, catat langkah secara manual.',
       };
     }
 
-    // In Capacitor native mode, bridge would query native SDK
     return {
-      steps: 8210,
-      activeCaloriesBurned: 450,
-      lastUpdated: Date.now(),
+      available: false,
+      message: 'Plugin native HealthKit / Health Connect belum terpasang di build Capacitor ini. Silakan catat langkah secara manual.',
     };
   }
 }

@@ -555,6 +555,40 @@ pub async fn sync_post_handler(
     }
 }
 
+/// DELETE /api/food-logs/:id
+pub async fn delete_food_log_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, &'static str)> {
+    if !state.verify_token(&headers) {
+        return Err((StatusCode::UNAUTHORIZED, "Unauthorized: PIN required"));
+    }
+
+    let db = state.db.lock().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database lock failure",
+        )
+    })?;
+
+    match db.delete_food_log(&id) {
+        Ok(deleted) => {
+            if let Ok(full_snap) = db.get_full_snapshot() {
+                let _ = state.hdd.write_backup(&full_snap);
+            }
+            Ok(Json(serde_json::json!({
+                "success": true,
+                "deleted": deleted
+            })))
+        }
+        Err(e) => {
+            eprintln!("Error deleting food log: {:?}", e);
+            Err((StatusCode::INTERNAL_SERVER_ERROR, "Gagal menghapus catatan makanan"))
+        }
+    }
+}
+
 /// POST /api/mastermind/recommend
 pub async fn mastermind_recommend_handler(
     Json(req): Json<MastermindRequest>,

@@ -1,4 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { syncService } from './syncService';
+
+const ACCOUNT_TOKEN_KEY = 'bugar_account_token';
+const ACCOUNT_CACHE_KEY = 'bugar_account_cache';
 
 export interface UserAccountInfo {
   id: string;
@@ -25,41 +29,54 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [account, setAccount] = useState<UserAccountInfo | null>(null);
+  const [account, setAccount] = useState<UserAccountInfo | null>(() => {
+    try {
+      const cached = localStorage.getItem(ACCOUNT_CACHE_KEY);
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
 
-  // Check auto-login token on app launch
   const checkSession = useCallback(async () => {
-    const token = localStorage.getItem('bugar_auth_token');
+    const token = localStorage.getItem(ACCOUNT_TOKEN_KEY);
     if (!token) {
+      setAccount(null);
+      localStorage.removeItem(ACCOUNT_CACHE_KEY);
       setIsLoading(false);
       return;
     }
 
     try {
-      const res = await fetch('/api/auth/me', {
+      const base = syncService.getServerUrl();
+      const res = await fetch(`${base}/api/auth/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.user_id) {
-          setAccount({
+          const info: UserAccountInfo = {
             id: data.user_id,
             username: data.username || 'user',
             displayName: data.display_name || data.username || 'Pengguna Bugar',
             token,
-          });
+          };
+          setAccount(info);
+          localStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(info));
         } else {
-          localStorage.removeItem('bugar_auth_token');
+          localStorage.removeItem(ACCOUNT_TOKEN_KEY);
+          localStorage.removeItem(ACCOUNT_CACHE_KEY);
           setAccount(null);
         }
-      } else {
-        localStorage.removeItem('bugar_auth_token');
+      } else if (res.status === 401) {
+        localStorage.removeItem(ACCOUNT_TOKEN_KEY);
+        localStorage.removeItem(ACCOUNT_CACHE_KEY);
         setAccount(null);
       }
     } catch {
-      // Offline fallback: keep token in localStorage
+      // Offline fallback: keep cached account state
     } finally {
       setIsLoading(false);
     }
@@ -71,26 +88,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (username: string, password: string) => {
     try {
-      const res = await fetch('/api/auth/login', {
+      const base = syncService.getServerUrl();
+      const res = await fetch(`${base}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
       const data = await res.json();
       if (data.success && data.token) {
-        localStorage.setItem('bugar_auth_token', data.token);
-        setAccount({
+        const info: UserAccountInfo = {
           id: data.user_id,
           username: data.username,
           displayName: data.display_name,
           token: data.token,
-        });
+        };
+        localStorage.setItem(ACCOUNT_TOKEN_KEY, data.token);
+        localStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(info));
+        setAccount(info);
         setShowAuthModal(false);
         return { success: true, message: data.message };
       }
-      return { success: false, message: data.message || 'Login gagal' };
+      return { success: false, message: data.message || 'Masuk akun gagal.' };
     } catch {
-      return { success: false, message: 'Tidak dapat terhubung ke server bugar' };
+      return { success: false, message: 'Tidak dapat terhubung ke server BUGAR.' };
     }
   };
 
@@ -101,7 +121,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     profileData?: { age?: number; gender?: string; height_cm?: number; weight_kg?: number; goal?: string }
   ) => {
     try {
-      const res = await fetch('/api/auth/register', {
+      const base = syncService.getServerUrl();
+      const res = await fetch(`${base}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -113,35 +134,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       const data = await res.json();
       if (data.success && data.token) {
-        localStorage.setItem('bugar_auth_token', data.token);
-        setAccount({
+        const info: UserAccountInfo = {
           id: data.user_id,
           username: data.username,
           displayName: data.display_name,
           token: data.token,
-        });
+        };
+        localStorage.setItem(ACCOUNT_TOKEN_KEY, data.token);
+        localStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(info));
+        setAccount(info);
         setShowAuthModal(false);
         return { success: true, message: data.message };
       }
-      return { success: false, message: data.message || 'Pendaftaran gagal' };
+      return { success: false, message: data.message || 'Pendaftaran gagal.' };
     } catch {
-      return { success: false, message: 'Tidak dapat terhubung ke server bugar' };
+      return { success: false, message: 'Tidak dapat terhubung ke server BUGAR.' };
     }
   };
 
   const logout = async () => {
-    const token = localStorage.getItem('bugar_auth_token');
+    const token = localStorage.getItem(ACCOUNT_TOKEN_KEY);
     if (token) {
       try {
-        await fetch('/api/auth/logout', {
+        const base = syncService.getServerUrl();
+        await fetch(`${base}/api/auth/logout`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
         });
       } catch {
-        // ignore network error
+        // Ignore network error on logout
       }
     }
-    localStorage.removeItem('bugar_auth_token');
+    localStorage.removeItem(ACCOUNT_TOKEN_KEY);
+    localStorage.removeItem(ACCOUNT_CACHE_KEY);
     setAccount(null);
   };
 
