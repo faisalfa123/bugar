@@ -4,17 +4,14 @@ import {
   WorkoutLog,
   CardioLog,
   FatBurnerLog,
-  FatBurnerProgram,
   CustomRoutine,
 } from '../../types';
-import { FAT_BURNER_PROGRAMS } from '../../data/fatBurnerPrograms';
+import { resolveGuidedLaunchFromProgramId } from '../../data/guidedWorkouts';
 import { ExerciseGuide } from '../../data/exerciseGuides';
-import { PersonalRecordItem } from '../../hooks/useBugarData';
-import { FatBurnerSection } from './FatBurnerSection';
-import { GymCardioSection } from './GymCardioSection';
-import { ExerciseGuideSection } from './ExerciseGuideSection';
+import { PersonalRecordItem, getLocalDateStr } from '../../hooks/useBugarData';
+import { WorkoutWizard } from './WorkoutWizard';
+import { GuidedSessionPlayer, ActiveGuidedSession } from './GuidedSessionPlayer';
 import { WorkoutHistorySection } from './WorkoutHistorySection';
-import { WorkoutPlayerModal } from './WorkoutPlayerModal';
 import { VideoGuideSheet } from './VideoGuideSheet';
 
 interface WorkoutViewProps {
@@ -31,9 +28,10 @@ interface WorkoutViewProps {
   onSaveFatBurnerLog: (log: FatBurnerLog) => void;
   onSaveCustomRoutine: (routine: CustomRoutine) => void;
   onDeleteCustomRoutine: (id: string) => void;
+  onMarkRestDay: (dateStr: string, isRest: boolean) => void;
 }
 
-type WorkoutSubTab = 'programs' | 'gym' | 'guides' | 'history';
+type WorkoutTab = 'wizard' | 'history';
 
 export const WorkoutView: React.FC<WorkoutViewProps> = ({
   profile,
@@ -49,18 +47,17 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
   onSaveFatBurnerLog,
   onSaveCustomRoutine,
   onDeleteCustomRoutine,
+  onMarkRestDay,
 }) => {
-  const [subTab, setSubTab] = useState<WorkoutSubTab>('programs');
-  const [activePlayerProgram, setActivePlayerProgram] = useState<FatBurnerProgram | null>(null);
+  const [activeTab, setActiveTab] = useState<WorkoutTab>('wizard');
+  const [activeSession, setActiveSession] = useState<ActiveGuidedSession | null>(null);
   const [selectedGuide, setSelectedGuide] = useState<ExerciseGuide | null>(null);
 
   useEffect(() => {
     if (launchProgramId) {
-      const target = FAT_BURNER_PROGRAMS.find((p) => p.id === launchProgramId);
-      if (target) {
-        setSubTab('programs');
-        setActivePlayerProgram(target);
-      }
+      const resolved = resolveGuidedLaunchFromProgramId(launchProgramId);
+      setActiveTab('wizard');
+      setActiveSession(resolved);
       onClearLaunchProgram();
     }
   }, [launchProgramId, onClearLaunchProgram]);
@@ -70,76 +67,71 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-extrabold text-ink tracking-tight">Latihan & Panduan Gerak</h2>
+        <h2 className="text-xl font-extrabold text-ink tracking-tight">Latihan Terpandu</h2>
         <p className="text-sm text-ink-2 mt-0.5">
-          Pilih program singkat di rumah, catat angkatan gym, atau pelajari teknik gerakan lewat video.
+          Pilih olahraga, tujuan, dan tingkatan Anda. BUGAR memandu penuh dari pemanasan sampai pendinginan.
         </p>
       </div>
 
-      {/* Horizontal Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1" role="tablist" aria-label="Kategori latihan">
-        {[
-          { id: 'programs', label: 'Program Cepat' },
-          { id: 'gym', label: 'Gym & Kardio' },
-          { id: 'guides', label: 'Panduan Gerak' },
-          { id: 'history', label: `Riwayat (${totalSessions})` },
-        ].map((item) => {
-          const active = subTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setSubTab(item.id as WorkoutSubTab)}
-              className={`min-h-[42px] px-4 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
-                active
-                  ? 'bg-ink text-surface'
-                  : 'bg-surface-2 text-ink-2 hover:text-ink'
-              }`}
-            >
-              {item.label}
-            </button>
-          );
-        })}
+      {/* Strictly 2 Tabs: Mulai Latihan + Riwayat */}
+      <div
+        className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface-2 max-w-sm"
+        role="tablist"
+        aria-label="Menu latihan"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'wizard'}
+          onClick={() => setActiveTab('wizard')}
+          className={`min-h-[44px] rounded-xl text-xs font-bold transition-colors btn-press ${
+            activeTab === 'wizard' ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink'
+          }`}
+        >
+          Mulai Latihan
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'history'}
+          onClick={() => setActiveTab('history')}
+          className={`min-h-[44px] rounded-xl text-xs font-bold transition-colors btn-press ${
+            activeTab === 'history' ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink'
+          }`}
+        >
+          Riwayat ({totalSessions})
+        </button>
       </div>
 
-      {subTab === 'programs' && (
-        <FatBurnerSection onStartProgram={(prog) => setActivePlayerProgram(prog)} />
-      )}
-
-      {subTab === 'gym' && (
-        <GymCardioSection
-          profile={profile}
-          workoutLogs={workoutLogs}
+      {activeTab === 'wizard' ? (
+        <WorkoutWizard
           customRoutines={customRoutines}
-          onSaveWorkoutLog={onSaveWorkoutLog}
-          onSaveCardioLog={onSaveCardioLog}
           onSaveCustomRoutine={onSaveCustomRoutine}
           onDeleteCustomRoutine={onDeleteCustomRoutine}
-          onOpenGuide={(guide) => setSelectedGuide(guide)}
+          onLaunchSession={(session) => setActiveSession(session)}
         />
+      ) : (
+        <div className="animate-step-in">
+          <WorkoutHistorySection
+            workoutLogs={workoutLogs}
+            cardioLogs={cardioLogs}
+            fatBurnerLogs={fatBurnerLogs}
+            personalRecords={personalRecords}
+            onStartQuickWorkout={() => setActiveTab('wizard')}
+          />
+        </div>
       )}
 
-      {subTab === 'guides' && (
-        <ExerciseGuideSection onSelectGuide={(guide) => setSelectedGuide(guide)} />
-      )}
-
-      {subTab === 'history' && (
-        <WorkoutHistorySection
-          workoutLogs={workoutLogs}
-          cardioLogs={cardioLogs}
-          fatBurnerLogs={fatBurnerLogs}
-          personalRecords={personalRecords}
-          onStartQuickWorkout={() => setSubTab('programs')}
-        />
-      )}
-
-      <WorkoutPlayerModal
-        program={activePlayerProgram}
+      <GuidedSessionPlayer
+        session={activeSession}
         profile={profile}
-        onClose={() => setActivePlayerProgram(null)}
-        onSaveLog={onSaveFatBurnerLog}
+        disableEscape={Boolean(selectedGuide)}
+        onClose={() => setActiveSession(null)}
+        onSaveWorkoutLog={onSaveWorkoutLog}
+        onSaveCardioLog={onSaveCardioLog}
+        onSaveFatBurnerLog={onSaveFatBurnerLog}
+        onMarkRestDay={(d, rest) => onMarkRestDay(d || getLocalDateStr(), rest)}
+        onOpenGuide={(guide) => setSelectedGuide(guide)}
       />
 
       <VideoGuideSheet

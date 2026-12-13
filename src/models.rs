@@ -134,6 +134,8 @@ pub struct DailyHabitLog {
     pub sleep_minutes: u32,
     pub sleep_quality: u8, // 1 to 5
     pub steps: u32,
+    #[serde(default)]
+    pub is_rest_day: bool,
     pub updated_at: i64,
 }
 
@@ -280,12 +282,31 @@ pub struct WorkoutCastEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthConnectPayload {
     pub user_id: String,
-    pub source: String, // "apple_health" | "google_fit" | "smartband"
+    pub source: String, // "apple_health" | "health_connect"
     pub date: String,
     pub steps: Option<u32>,
     pub active_calories: Option<f64>,
     pub heart_rate_avg: Option<u32>,
     pub sleep_minutes: Option<u32>,
     pub distance_km: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthConnectRecord {
+    pub id: String,
+    pub user_id: String,
+    pub source: String,
+    pub date: String,
+    pub steps: Option<u32>,
+    pub active_calories: Option<f64>,
+    pub heart_rate_avg: Option<u32>,
+    pub sleep_minutes: Option<u32>,
+    pub distance_km: Option<f64>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthConnectBatchPayload {
+    pub records: Vec<HealthConnectPayload>,
 }
 

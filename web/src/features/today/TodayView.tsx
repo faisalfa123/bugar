@@ -7,6 +7,7 @@ import {
   CardioLog,
   FatBurnerLog,
   DailyHabitLog,
+  HealthConnectRecord,
   MainTab,
 } from '../../types';
 import { getLocalDateStr } from '../../hooks/useBugarData';
@@ -15,6 +16,7 @@ import { MetricCard } from '../../components/ui/MetricCard';
 import { TrendChart, TrendPoint } from '../../components/ui/TrendChart';
 import { ProgressRow } from '../../components/ui/ProgressRow';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { MastermindSection } from './MastermindSection';
 
 interface TodayViewProps {
@@ -26,6 +28,7 @@ interface TodayViewProps {
   fatBurnerLogs: FatBurnerLog[];
   allHabits: DailyHabitLog[];
   todayHabit: DailyHabitLog;
+  latestHealthRecord?: HealthConnectRecord | null;
   todayCaloriesConsumed: number;
   todayProteinConsumed: number;
   todayCaloriesBurned: number;
@@ -34,6 +37,7 @@ interface TodayViewProps {
   onNavigateTab: (tab: MainTab) => void;
   onAddWater: (amountMl: number) => void;
   onSaveHabit: (habit: DailyHabitLog) => void;
+  onToggleRestDay: (dateStr: string) => void;
   onApplyMastermindFoods: (
     items: { name: string; calories: number; protein_g: number; carbs_g: number; fat_g: number; portion: string }[]
   ) => void;
@@ -63,6 +67,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   fatBurnerLogs,
   allHabits,
   todayHabit,
+  latestHealthRecord,
   todayCaloriesConsumed,
   todayProteinConsumed,
   todayCaloriesBurned,
@@ -71,6 +76,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onNavigateTab,
   onAddWater,
   onSaveHabit,
+  onToggleRestDay,
   onApplyMastermindFoods,
   onStartWorkout,
 }) => {
@@ -162,7 +168,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   const todaySummarySubtitle =
     todayFoodLogs.length === 0 && todayActiveMinutes === 0 && todayHabit.water_ml === 0
-      ? 'Belum ada catatan hari ini. Mulai dengan catat makan atau minum air.'
+      ? todayHabit.is_rest_day
+        ? 'Hari ini ditandai sebagai Hari Rest untuk pemulihan.'
+        : 'Belum ada catatan hari ini. Mulai dengan catat makan atau minum air.'
       : `Sisa jatah makan ${remainingCalories.toLocaleString('id-ID')} kkal hari ini.`;
 
   const handleSaveHabitSheet = (e: React.FormEvent) => {
@@ -179,6 +187,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
   };
 
   const todayStr = getLocalDateStr();
+  const syncedTodayLabel =
+    latestHealthRecord && latestHealthRecord.date === todayStr
+      ? latestHealthRecord.source === 'apple_health'
+        ? 'Sinkron Apple Health'
+        : 'Sinkron Health Connect'
+      : 'Ketuk untuk catat';
+
   const todayRecentActivities = useMemo(() => {
     const items: { id: string; title: string; detail: string; value: string }[] = [];
     workoutLogs
@@ -197,7 +212,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
         items.push({
           id: fb.id,
           title: fb.program_name,
-          detail: `Program cepat · ${Math.max(1, Math.round(fb.duration_seconds / 60))} menit`,
+          detail: `Latihan terpandu · ${Math.max(1, Math.round(fb.duration_seconds / 60))} menit`,
           value: `${Math.round(fb.calories_burned)} kkal`,
         });
       });
@@ -216,6 +231,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   return (
     <div className="space-y-6">
+      <ActivityCalendarCard
+        allFoodLogs={allFoodLogs}
+        workoutLogs={workoutLogs}
+        cardioLogs={cardioLogs}
+        fatBurnerLogs={fatBurnerLogs}
+        allHabits={allHabits}
+        onToggleRestDay={onToggleRestDay}
+        onStartWorkoutTab={() => onNavigateTab('workout')}
+      />
+
       <HeroCard
         eyebrow={getGoalLabel(profile.goal)}
         badgeText={streakDays > 0 ? `${streakDays} hari aktif` : 'Hari baru'}
@@ -232,72 +257,80 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
       {/* 2x2 Real Metric Cards */}
       <section aria-label="Ringkasan metrik hari ini" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <MetricCard
-          label="Kalori Makan"
-          value={Math.round(todayCaloriesConsumed).toLocaleString('id-ID')}
-          unit="kkal"
-          deltaText={`Protein ${Math.round(todayProteinConsumed)}g`}
-          deltaTone="neutral"
-          sparkline={calorieSpark}
-          progressPct={(todayCaloriesConsumed / (profile.target_calories || 1)) * 100}
-          targetText={`Target ${Math.round(profile.target_calories)} kkal`}
-          accentTone="primary"
-          onClick={() => onNavigateTab('nutrition')}
-        />
+        <div className="stagger-item" style={{ '--stagger-i': 0 } as React.CSSProperties}>
+          <MetricCard
+            label="Kalori Makan"
+            value={Math.round(todayCaloriesConsumed).toLocaleString('id-ID')}
+            unit="kkal"
+            deltaText={`Protein ${Math.round(todayProteinConsumed)}g`}
+            deltaTone="neutral"
+            sparkline={calorieSpark}
+            progressPct={(todayCaloriesConsumed / (profile.target_calories || 1)) * 100}
+            targetText={`Target ${Math.round(profile.target_calories)} kkal`}
+            accentTone="primary"
+            onClick={() => onNavigateTab('nutrition')}
+          />
+        </div>
 
-        <MetricCard
-          label="Aktivitas Hari Ini"
-          value={`${todayActiveMinutes}`}
-          unit="mnt"
-          deltaText={`${todayCaloriesBurned} kkal terbakar`}
-          deltaTone={todayCaloriesBurned > 0 ? 'positive' : 'neutral'}
-          sparkline={activeMinSpark}
-          progressPct={(todayActiveMinutes / 45) * 100}
-          targetText="Target 45 mnt"
-          accentTone="secondary"
-          onClick={() => onNavigateTab('workout')}
-        />
+        <div className="stagger-item" style={{ '--stagger-i': 1 } as React.CSSProperties}>
+          <MetricCard
+            label="Aktivitas Hari Ini"
+            value={`${todayActiveMinutes}`}
+            unit="mnt"
+            deltaText={`${todayCaloriesBurned} kkal terbakar`}
+            deltaTone={todayCaloriesBurned > 0 ? 'positive' : 'neutral'}
+            sparkline={activeMinSpark}
+            progressPct={(todayActiveMinutes / 45) * 100}
+            targetText="Target 45 mnt"
+            accentTone="secondary"
+            onClick={() => onNavigateTab('workout')}
+          />
+        </div>
 
-        <MetricCard
-          label="Air Minum"
-          value={todayHabit.water_ml.toLocaleString('id-ID')}
-          unit="ml"
-          sparkline={waterSpark}
-          progressPct={(todayHabit.water_ml / (profile.target_water_ml || 2500)) * 100}
-          targetText={`Target ${profile.target_water_ml} ml`}
-          accentTone="secondary"
-          action={
-            <button
-              type="button"
-              onClick={() => onAddWater(250)}
-              aria-label="Tambah air minum 250 ml"
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-secondary-soft text-secondary font-bold text-xs inline-flex items-center gap-0.5 hover:opacity-90"
-            >
-              <Plus size={12} weight="bold" aria-hidden="true" />
-              250ml
-            </button>
-          }
-        />
+        <div className="stagger-item" style={{ '--stagger-i': 2 } as React.CSSProperties}>
+          <MetricCard
+            label="Air Minum"
+            value={todayHabit.water_ml.toLocaleString('id-ID')}
+            unit="ml"
+            sparkline={waterSpark}
+            progressPct={(todayHabit.water_ml / (profile.target_water_ml || 2500)) * 100}
+            targetText={`Target ${profile.target_water_ml} ml`}
+            accentTone="secondary"
+            action={
+              <button
+                type="button"
+                onClick={() => onAddWater(250)}
+                aria-label="Tambah air minum 250 ml"
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-secondary-soft text-secondary font-bold text-xs inline-flex items-center gap-0.5 hover:opacity-90 btn-press"
+              >
+                <Plus size={12} weight="bold" aria-hidden="true" />
+                250ml
+              </button>
+            }
+          />
+        </div>
 
-        <MetricCard
-          label="Tidur & Langkah"
-          value={todayHabit.sleep_minutes > 0 ? `${(todayHabit.sleep_minutes / 60).toFixed(1)}` : '0'}
-          unit="jam"
-          deltaText={`${todayHabit.steps.toLocaleString('id-ID')} langkah`}
-          deltaTone="neutral"
-          sparkline={stepsSpark}
-          progressPct={(todayHabit.steps / 8000) * 100}
-          targetText="Ketuk untuk catat"
-          accentTone="tertiary"
-          onClick={() => {
-            setSleepHoursInput(
-              todayHabit.sleep_minutes > 0 ? String((todayHabit.sleep_minutes / 60).toFixed(1)) : '7.5'
-            );
-            setSleepStars(todayHabit.sleep_quality || 4);
-            setStepsInput(String(todayHabit.steps || 0));
-            setHabitSheetOpen(true);
-          }}
-        />
+        <div className="stagger-item" style={{ '--stagger-i': 3 } as React.CSSProperties}>
+          <MetricCard
+            label="Tidur & Langkah"
+            value={todayHabit.sleep_minutes > 0 ? `${(todayHabit.sleep_minutes / 60).toFixed(1)}` : '0'}
+            unit="jam"
+            deltaText={`${todayHabit.steps.toLocaleString('id-ID')} langkah`}
+            deltaTone="neutral"
+            sparkline={stepsSpark}
+            progressPct={(todayHabit.steps / 8000) * 100}
+            targetText={syncedTodayLabel}
+            accentTone="tertiary"
+            onClick={() => {
+              setSleepHoursInput(
+                todayHabit.sleep_minutes > 0 ? String((todayHabit.sleep_minutes / 60).toFixed(1)) : '7.5'
+              );
+              setSleepStars(todayHabit.sleep_quality || 4);
+              setStepsInput(String(todayHabit.steps || 0));
+              setHabitSheetOpen(true);
+            }}
+          />
+        </div>
       </section>
 
       {/* Main Content Split on Desktop */}
@@ -328,7 +361,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('nutrition')}
-                className="min-h-[36px] px-2 rounded-lg text-xs font-bold text-brand-text hover:bg-primary-soft inline-flex items-center gap-0.5"
+                className="min-h-[36px] px-2 rounded-lg text-xs font-bold text-brand-text hover:bg-primary-soft inline-flex items-center gap-0.5 btn-press"
               >
                 Semua <CaretRight size={14} weight="bold" aria-hidden="true" />
               </button>
@@ -359,7 +392,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('workout')}
-                className="min-h-[36px] px-2 rounded-lg text-xs font-bold text-brand-text hover:bg-primary-soft inline-flex items-center gap-0.5"
+                className="min-h-[36px] px-2 rounded-lg text-xs font-bold text-brand-text hover:bg-primary-soft inline-flex items-center gap-0.5 btn-press"
               >
                 Mulai <CaretRight size={14} weight="bold" aria-hidden="true" />
               </button>
@@ -367,7 +400,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
             {todayRecentActivities.length === 0 ? (
               <p className="text-sm text-ink-2 py-4">
-                Belum ada sesi latihan hari ini. Coba program cepat 7 menit untuk pemula.
+                {todayHabit.is_rest_day
+                  ? 'Hari ini dijadwalkan sebagai Hari Rest. Fokus minum air cukup dan tidur nyenyak.'
+                  : 'Belum ada sesi latihan hari ini. Buka tab Latihan untuk memilih olahraga Anda.'}
               </p>
             ) : (
               <div className="divide-y divide-line">
@@ -408,7 +443,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               max={24}
               value={sleepHoursInput}
               onChange={(e) => setSleepHoursInput(e.target.value)}
-              className="w-full min-h-[46px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+              className="w-full min-h-[46px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
             />
           </div>
 
@@ -420,7 +455,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   key={rating}
                   type="button"
                   onClick={() => setSleepStars(rating)}
-                  className={`min-h-[44px] rounded-xl border text-sm font-bold transition-colors ${
+                  className={`min-h-[44px] rounded-xl border text-sm font-bold btn-press ${
                     sleepStars === rating
                       ? 'bg-primary-soft border-brand text-brand-on-soft'
                       : 'bg-surface-2 border-line text-ink-2'
@@ -446,13 +481,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
               max={100000}
               value={stepsInput}
               onChange={(e) => setStepsInput(e.target.value)}
-              className="w-full min-h-[46px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+              className="w-full min-h-[46px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
             />
           </div>
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm transition-colors"
+            className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm btn-press"
           >
             Simpan Catatan Hari Ini
           </button>

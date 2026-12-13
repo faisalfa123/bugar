@@ -128,6 +128,7 @@ const BugarAppContent: React.FC = () => {
             fatBurnerLogs={data.fatBurnerLogs}
             allHabits={data.allHabits}
             todayHabit={data.todayHabit}
+            latestHealthRecord={data.healthLogs[0] ?? null}
             todayCaloriesConsumed={data.todayCaloriesConsumed}
             todayProteinConsumed={data.todayProteinConsumed}
             todayCaloriesBurned={data.todayCaloriesBurned}
@@ -136,6 +137,7 @@ const BugarAppContent: React.FC = () => {
             onNavigateTab={setCurrentTab}
             onAddWater={handleAddWater}
             onSaveHabit={data.updateTodayHabit}
+            onToggleRestDay={data.toggleRestDay}
             onApplyMastermindFoods={data.applyMastermindFoods}
             onStartWorkout={handleStartWorkoutFromAnywhere}
           />
@@ -167,6 +169,7 @@ const BugarAppContent: React.FC = () => {
             onSaveFatBurnerLog={data.saveFatBurnerLog}
             onSaveCustomRoutine={data.saveCustomRoutine}
             onDeleteCustomRoutine={data.deleteCustomRoutine}
+            onMarkRestDay={data.setRestDay}
           />
         )}
 
@@ -175,6 +178,7 @@ const BugarAppContent: React.FC = () => {
             profile={data.profile}
             bodyMetrics={data.bodyMetrics}
             todayHabit={data.todayHabit}
+            latestHealthRecord={data.healthLogs[0] ?? null}
             workoutLogs={data.workoutLogs}
             cardioLogs={data.cardioLogs}
             fatBurnerLogs={data.fatBurnerLogs}
@@ -183,6 +187,7 @@ const BugarAppContent: React.FC = () => {
             onSaveBodyMetric={data.saveBodyMetric}
             onUpdateHabit={data.updateTodayHabit}
             onOpenSettings={() => setCurrentTab('settings')}
+            onOpenHealthSync={() => setMultiConnectOpen(true)}
           />
         )}
 
@@ -218,7 +223,15 @@ const BugarAppContent: React.FC = () => {
 
       <AuthModal isOpen={showAuthModal} onClose={() => setShowAuthModal(false)} />
 
-      <MultiConnectSheet isOpen={multiConnectOpen} onClose={() => setMultiConnectOpen(false)} />
+      <MultiConnectSheet
+        isOpen={multiConnectOpen}
+        userId={data.profile.id}
+        onClose={() => setMultiConnectOpen(false)}
+        onDataSynced={() => {
+          data.refreshHealthLogs();
+          data.syncWithServer();
+        }}
+      />
     </>
   );
 };

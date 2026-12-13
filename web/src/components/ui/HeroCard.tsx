@@ -21,7 +21,7 @@ export const HeroCard: React.FC<HeroCardProps> = ({
 }) => {
   return (
     <section
-      className="rounded-2xl p-5 text-white relative overflow-hidden"
+      className="rounded-2xl p-5 text-white relative overflow-hidden animate-pop-in"
       style={{
         background: 'linear-gradient(135deg, #D93B16 0%, #B92D0D 100%)',
       }}
@@ -58,7 +58,7 @@ export const HeroCard: React.FC<HeroCardProps> = ({
         <button
           type="button"
           onClick={onAction}
-          className="mt-4 w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-white text-[#B92D0D] hover:bg-white/95 active:scale-[0.99] font-bold text-sm transition-colors inline-flex items-center justify-center"
+          className="mt-4 w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-white text-[#B92D0D] hover:bg-white/95 font-bold text-sm btn-press inline-flex items-center justify-center"
         >
           {actionLabel}
         </button>

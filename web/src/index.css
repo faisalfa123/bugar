@@ -41,6 +41,15 @@
     cursor: not-allowed;
   }
 
+  /* Prevent iOS Safari automatic zoom on input focus while keeping pinch-zoom intact */
+  @media (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
   /* High-contrast focus ring (R-32) */
   :focus-visible {
     outline: 2px solid var(--primary-text);
@@ -78,6 +87,137 @@
 .card-soft {
   background-color: var(--surface-2);
   border: 1px solid var(--line-2);
+}
+
+/* Expressive purposeful animations (MOTION 3, GPU composited) */
+@keyframes bugarTabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bugarStepSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bugarStepSlideBack {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bugarStaggerIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bugarGearSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  65% {
+    transform: rotate(205deg);
+  }
+  100% {
+    transform: rotate(180deg);
+  }
+}
+
+@keyframes bugarPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bugarConfettiBurst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.4) rotate(0deg);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx, 0px), var(--ty, -60px), 0) scale(1.1) rotate(var(--rot, 180deg));
+  }
+}
+
+.animate-tab-enter {
+  animation: bugarTabEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-step-in {
+  animation: bugarStepSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-step-back {
+  animation: bugarStepSlideBack 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.stagger-item {
+  animation: bugarStaggerIn 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(min(var(--stagger-i, 0), 8) * 38ms);
+}
+
+.animate-gear-spin {
+  animation: bugarGearSpin 460ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.animate-pop-in {
+  animation: bugarPopIn 340ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+}
+
+.animate-confetti-piece {
+  animation: bugarConfettiBurst 1150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.btn-press {
+  transition: transform 170ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 150ms ease, opacity 150ms ease;
+}
+
+.btn-press:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.card-interactive {
+  transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, box-shadow 180ms ease;
+}
+
+.card-interactive:active {
+  transform: scale(0.985);
 }
 
 @media (prefers-reduced-motion: reduce) {

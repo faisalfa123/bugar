@@ -13,6 +13,13 @@ interface WorkoutHistorySectionProps {
   onStartQuickWorkout: () => void;
 }
 
+const CARDIO_LABELS: Record<string, string> = {
+  running: 'Lari',
+  walking: 'Jalan Cepat',
+  cycling: 'Bersepeda',
+  swimming: 'Berenang',
+};
+
 export const WorkoutHistorySection: React.FC<WorkoutHistorySectionProps> = ({
   workoutLogs,
   cardioLogs,
@@ -28,8 +35,8 @@ export const WorkoutHistorySection: React.FC<WorkoutHistorySectionProps> = ({
       <EmptyState
         icon={<Barbell size={28} weight="bold" aria-hidden="true" />}
         title="Belum Ada Riwayat Latihan"
-        description="Mulai dari program cepat 7 menit atau catat sesi gym pertama Anda. Semua perkembangan akan tercatat di sini."
-        actionLabel="Pilih Program Latihan"
+        description="Pilih jenis olahraga di tab Mulai Latihan untuk mengikuti sesi terpandu dari pemanasan hingga pendinginan."
+        actionLabel="Mulai Latihan Sekarang"
         onAction={onStartQuickWorkout}
       />
     );
@@ -84,7 +91,7 @@ export const WorkoutHistorySection: React.FC<WorkoutHistorySectionProps> = ({
             <ProgressRow
               key={c.id}
               icon={<PersonSimpleRun size={18} weight="bold" className="text-tertiary" aria-hidden="true" />}
-              title={`Kardio ${c.activity_type}`}
+              title={`Kardio ${CARDIO_LABELS[c.activity_type] || c.activity_type}`}
               subtitle={`${c.date} · ${c.distance_km} km · ${c.duration_minutes} menit`}
               rightPrimary={`+${Math.round(c.calories_burned)} kkal`}
               rightSecondary={`Pace ${c.pace_min_km}`}

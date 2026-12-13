@@ -9,9 +9,11 @@ import {
   DailyHabitLog,
   FoodItem,
   CustomRoutine,
+  HealthConnectRecord,
 } from '../types';
 import { localDB } from '../services/db';
 import { syncService, SyncState } from '../services/syncService';
+import { healthBridge } from '../services/healthBridge';
 import { useAuth } from '../services/authContext';
 
 const ONBOARDED_KEY = 'bugar_onboarded';
@@ -65,6 +67,7 @@ export function useBugarData() {
   const [allHabits, setAllHabits] = useState<DailyHabitLog[]>([]);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>([]);
   const [customRoutines, setCustomRoutines] = useState<CustomRoutine[]>([]);
+  const [healthLogs, setHealthLogs] = useState<HealthConnectRecord[]>([]);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
 
   const [syncState, setSyncState] = useState<SyncState>({
@@ -74,6 +77,11 @@ export function useBugarData() {
     serverHealth: null,
     errorMessage: null,
   });
+
+  const refreshHealthLogs = useCallback(async () => {
+    const list = await healthBridge.fetchHealthLogs(activeUserId);
+    setHealthLogs(list);
+  }, [activeUserId]);
 
   const loadAll = useCallback(async () => {
     setIsLoading(true);
@@ -127,6 +135,7 @@ export function useBugarData() {
       setAllHabits(savedHabits);
       setCustomFoods(savedCustomFoods);
       setCustomRoutines(savedRoutines);
+      healthBridge.fetchHealthLogs(activeUserId).then(setHealthLogs);
     } catch (err) {
       console.error('Error loading IndexedDB data:', err);
       setLoadError('Gagal memuat data lokal dari perangkat. Silakan coba muat ulang.');
@@ -181,6 +190,7 @@ export function useBugarData() {
       sleep_minutes: 0,
       sleep_quality: 0,
       steps: 0,
+      is_rest_day: false,
       updated_at: 0,
     };
   }, [allHabits, todayStr, activeUserId]);
@@ -226,7 +236,7 @@ export function useBugarData() {
     fatBurnerLogs.forEach((fb) => activeDates.add(fb.date));
     allFoodLogs.forEach((f) => activeDates.add(f.date));
     allHabits.forEach((h) => {
-      if (h.water_ml > 0 || h.steps > 0 || h.sleep_minutes > 0) {
+      if (h.water_ml > 0 || h.steps > 0 || h.sleep_minutes > 0 || h.is_rest_day) {
         activeDates.add(h.date);
       }
     });
@@ -384,6 +394,35 @@ export function useBugarData() {
     syncWithServer();
   };
 
+  const setRestDay = async (dateStr: string, isRest: boolean) => {
+    const existing = allHabits.find((h) => h.date === dateStr);
+    const saved: DailyHabitLog = existing
+      ? {
+          ...existing,
+          is_rest_day: isRest,
+          updated_at: Date.now(),
+        }
+      : {
+          id: `habit-${activeUserId}-${dateStr}`,
+          user_id: activeUserId,
+          date: dateStr,
+          water_ml: 0,
+          sleep_minutes: 0,
+          sleep_quality: 0,
+          steps: 0,
+          is_rest_day: isRest,
+          updated_at: Date.now(),
+        };
+    await localDB.saveDailyHabitLog(saved);
+    setAllHabits((prev) => [saved, ...prev.filter((h) => h.date !== dateStr)]);
+    syncWithServer();
+  };
+
+  const toggleRestDay = async (dateStr: string) => {
+    const existing = allHabits.find((h) => h.date === dateStr);
+    await setRestDay(dateStr, !existing?.is_rest_day);
+  };
+
   const updateProfile = async (newProfile: UserProfile) => {
     setProfile(newProfile);
     await localDB.saveProfile(newProfile);
@@ -409,6 +448,7 @@ export function useBugarData() {
     todayHabit,
     customFoods,
     customRoutines,
+    healthLogs,
     todayCaloriesConsumed,
     todayProteinConsumed,
     todayCarbsConsumed,
@@ -421,6 +461,7 @@ export function useBugarData() {
     isPinModalOpen,
     setIsPinModalOpen,
     reloadAll: loadAll,
+    refreshHealthLogs,
     syncWithServer,
     completeOnboarding,
     addFoodLog,
@@ -434,6 +475,8 @@ export function useBugarData() {
     deleteCustomRoutine,
     saveBodyMetric,
     updateTodayHabit,
+    setRestDay,
+    toggleRestDay,
     updateProfile,
   };
 }

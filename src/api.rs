@@ -436,13 +436,18 @@ pub async fn health_connect_sync_handler(
     };
 
     match db.save_health_connect_log(&payload) {
-        Ok(_) => (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "success": true,
-                "message": format!("Data kesehatan dari {} berhasil disinkronisasi.", payload.source)
-            })),
-        ),
+        Ok(_) => {
+            if let Ok(full_snap) = db.get_full_snapshot() {
+                let _ = state.hdd.write_backup(&full_snap);
+            }
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "message": format!("Data kesehatan dari {} berhasil disinkronisasi.", payload.source)
+                })),
+            )
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "success": false, "error": format!("{:?}", e) })),
@@ -450,21 +455,89 @@ pub async fn health_connect_sync_handler(
     }
 }
 
-/// GET /api/health-connect/status
-pub async fn health_connect_status_handler(
-    State(_state): State<AppState>,
-) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "apple_health_ready": true,
-        "google_fit_ready": true,
-        "web_bluetooth_ready": true,
-        "endpoint_webhook": "/api/health-connect/sync"
-    }))
+/// POST /api/health-connect/import-batch
+pub async fn health_connect_batch_handler(
+    State(state): State<AppState>,
+    Json(batch): Json<HealthConnectBatchPayload>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let mut db = match state.db.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "success": false, "error": "Database lock failure" })),
+            );
+        }
+    };
+
+    match db.save_health_connect_batch(&batch.records) {
+        Ok(imported_count) => {
+            if let Ok(full_snap) = db.get_full_snapshot() {
+                let _ = state.hdd.write_backup(&full_snap);
+            }
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "imported_count": imported_count,
+                    "message": format!("Berhasil mengimpor {} hari data kesehatan.", imported_count)
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": format!("{:?}", e) })),
+        ),
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
 pub struct SyncQuery {
     pub user_id: Option<String>,
+}
+
+/// GET /api/health-connect/status
+pub async fn health_connect_status_handler(
+    State(state): State<AppState>,
+    Query(query): Query<SyncQuery>,
+) -> Json<serde_json::Value> {
+    let latest_record = if let Ok(db) = state.db.lock() {
+        db.get_health_connect_logs(query.user_id.as_deref(), 1)
+            .ok()
+            .and_then(|mut list| list.pop())
+    } else {
+        None
+    };
+
+    Json(serde_json::json!({
+        "apple_health_ready": true,
+        "health_connect_ready": true,
+        "google_fit_deprecated": true,
+        "web_bluetooth_ready": false,
+        "endpoint_webhook": "/api/health-connect/sync",
+        "endpoint_batch": "/api/health-connect/import-batch",
+        "latest_record": latest_record
+    }))
+}
+
+/// GET /api/health-connect/logs
+pub async fn health_connect_logs_handler(
+    State(state): State<AppState>,
+    Query(query): Query<SyncQuery>,
+) -> Result<Json<Vec<HealthConnectRecord>>, (StatusCode, &'static str)> {
+    let db = state.db.lock().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database lock failure",
+        )
+    })?;
+
+    db.get_health_connect_logs(query.user_id.as_deref(), 30)
+        .map(Json)
+        .map_err(|e| {
+            eprintln!("Error fetching health connect logs: {:?}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, "Gagal membaca riwayat sinkronisasi kesehatan")
+        })
 }
 
 /// GET /api/sync

@@ -86,7 +86,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             setActiveMealType('lunch');
             setSearchOpen(true);
           }}
-          className="min-h-[44px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm inline-flex items-center gap-1.5 transition-colors"
+          className="min-h-[44px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm inline-flex items-center gap-1.5 btn-press"
         >
           <Plus size={16} weight="bold" aria-hidden="true" />
           Catat Makanan
@@ -103,12 +103,16 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
 
       {/* 4 Meal Sections */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {MEAL_SECTIONS.map(({ type, title, Icon }) => {
+        {MEAL_SECTIONS.map(({ type, title, Icon }, sectionIdx) => {
           const items = todayFoodLogs.filter((item) => item.meal_type === type);
           const sectionCal = items.reduce((sum, item) => sum + item.calories, 0);
 
           return (
-            <section key={type} className="card-surface rounded-2xl p-4 flex flex-col justify-between">
+            <section
+              key={type}
+              style={{ '--stagger-i': sectionIdx } as React.CSSProperties}
+              className="stagger-item card-surface rounded-2xl p-4 flex flex-col justify-between"
+            >
               <div>
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-line">
                   <div className="flex items-center gap-2.5">
@@ -130,7 +134,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                       setSearchOpen(true);
                     }}
                     aria-label={`Tambah makanan ke ${title}`}
-                    className="min-h-[44px] px-3 rounded-xl bg-primary-soft text-brand-on-soft font-bold text-xs inline-flex items-center gap-1 hover:opacity-90 transition-opacity"
+                    className="min-h-[44px] px-3 rounded-xl bg-primary-soft text-brand-on-soft font-bold text-xs inline-flex items-center gap-1 hover:opacity-90 btn-press"
                   >
                     <Plus size={14} weight="bold" aria-hidden="true" />
                     Tambah
@@ -163,7 +167,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                             type="button"
                             onClick={() => onDeleteFoodLog(item.id)}
                             aria-label={`Hapus ${item.food_name}`}
-                            className="w-11 h-11 rounded-xl text-ink-2 hover:text-danger hover:bg-danger-soft flex items-center justify-center transition-colors"
+                            className="w-11 h-11 rounded-xl text-ink-2 hover:text-danger hover:bg-danger-soft flex items-center justify-center btn-press"
                           >
                             <Trash size={17} weight="regular" aria-hidden="true" />
                           </button>
@@ -193,6 +197,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
       <CustomFoodSheet
         isOpen={customOpen}
         initialName={customPrefill}
+        customFoods={customFoods}
         onClose={() => setCustomOpen(false)}
         onSave={(newFood) => {
           onAddCustomFood(newFood);

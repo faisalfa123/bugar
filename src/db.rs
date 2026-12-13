@@ -130,6 +130,7 @@ impl Database {
                 sleep_minutes INTEGER NOT NULL,
                 sleep_quality INTEGER NOT NULL,
                 steps INTEGER NOT NULL,
+                is_rest_day INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_daily_habit_logs_date ON daily_habit_logs(date);
@@ -164,6 +165,27 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_health_connect_user_date ON health_connect_logs(user_id, date);"
         )?;
+
+        // Safe idempotent migration for older SQLite databases without is_rest_day
+        let has_is_rest_day = {
+            let mut stmt = self.conn.prepare("PRAGMA table_info(daily_habit_logs)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut found = false;
+            for col in cols {
+                if col? == "is_rest_day" {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if !has_is_rest_day {
+            self.conn.execute(
+                "ALTER TABLE daily_habit_logs ADD COLUMN is_rest_day INTEGER NOT NULL DEFAULT 0;",
+                [],
+            )?;
+        }
+
         Ok(())
     }
 
@@ -300,18 +322,18 @@ impl Database {
 
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO daily_habit_logs (id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO daily_habit_logs (id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, is_rest_day, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(id) DO UPDATE SET
                     user_id = excluded.user_id, date = excluded.date, water_ml = excluded.water_ml,
                     sleep_minutes = excluded.sleep_minutes, sleep_quality = excluded.sleep_quality,
-                    steps = excluded.steps, updated_at = excluded.updated_at
+                    steps = excluded.steps, is_rest_day = excluded.is_rest_day, updated_at = excluded.updated_at
                  WHERE excluded.updated_at > daily_habit_logs.updated_at;"
             )?;
             for item in &payload.daily_habit_logs {
                 stmt.execute(params![
                     item.id, item.user_id, item.date, item.water_ml, item.sleep_minutes,
-                    item.sleep_quality, item.steps, item.updated_at
+                    item.sleep_quality, item.steps, if item.is_rest_day { 1 } else { 0 }, item.updated_at
                 ])?;
                 count += 1;
             }
@@ -486,9 +508,10 @@ impl Database {
 
         // Daily habit logs
         {
-            let mut stmt = self.conn.prepare("SELECT id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, updated_at FROM daily_habit_logs ORDER BY date DESC")?;
+            let mut stmt = self.conn.prepare("SELECT id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, is_rest_day, updated_at FROM daily_habit_logs ORDER BY date DESC")?;
             let rows = stmt.query_map([], |row| {
                 let qual: i64 = row.get(5)?;
+                let rest_val: i64 = row.get(7)?;
                 Ok(DailyHabitLog {
                     id: row.get(0)?,
                     user_id: row.get(1)?,
@@ -497,7 +520,8 @@ impl Database {
                     sleep_minutes: row.get(4)?,
                     sleep_quality: qual as u8,
                     steps: row.get(6)?,
-                    updated_at: row.get(7)?,
+                    is_rest_day: rest_val != 0,
+                    updated_at: row.get(8)?,
                 })
             })?;
             for item in rows {
@@ -606,11 +630,29 @@ impl Database {
         Ok(())
     }
 
-    /// Save Health Connect / Apple Health / Smartband data log
+    /// Save Health Connect / Apple Health data log
     pub fn save_health_connect_log(&self, p: &HealthConnectPayload) -> Result<()> {
-        let id = format!("hc-{}-{}", p.source, p.date);
         let now = chrono::Utc::now().timestamp_millis();
-        self.conn.execute(
+        Self::upsert_health_connect_conn(&self.conn, p, now)
+    }
+
+    fn upsert_health_connect_conn(
+        conn: &Connection,
+        p: &HealthConnectPayload,
+        now: i64,
+    ) -> Result<()> {
+        let clean_uid = if p.user_id.trim().is_empty() {
+            "default-user"
+        } else {
+            p.user_id.trim()
+        };
+        let clean_source = if p.source.trim().is_empty() {
+            "apple_health"
+        } else {
+            p.source.trim()
+        };
+        let id = format!("hc-{}-{}-{}", clean_uid, clean_source, p.date);
+        conn.execute(
             "INSERT INTO health_connect_logs (id, user_id, source, date, steps, active_calories, heart_rate_avg, sleep_minutes, distance_km, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
@@ -620,20 +662,113 @@ impl Database {
                 sleep_minutes = COALESCE(excluded.sleep_minutes, health_connect_logs.sleep_minutes),
                 distance_km = COALESCE(excluded.distance_km, health_connect_logs.distance_km),
                 updated_at = excluded.updated_at;",
-            params![id, p.user_id, p.source, p.date, p.steps, p.active_calories, p.heart_rate_avg, p.sleep_minutes, p.distance_km, now],
+            params![
+                id,
+                clean_uid,
+                clean_source,
+                p.date,
+                p.steps,
+                p.active_calories,
+                p.heart_rate_avg,
+                p.sleep_minutes,
+                p.distance_km,
+                now
+            ],
         )?;
 
-        // Also update or insert daily habit log steps if steps provided
-        if let Some(steps) = p.steps {
-            let habit_id = format!("habit-{}-{}", p.user_id, p.date);
-            self.conn.execute(
-                "INSERT INTO daily_habit_logs (id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, updated_at)
-                 VALUES (?1, ?2, ?3, 0, 0, 3, ?4, ?5)
-                 ON CONFLICT(id) DO UPDATE SET steps = MAX(excluded.steps, daily_habit_logs.steps), updated_at = excluded.updated_at;",
-                params![habit_id, p.user_id, p.date, steps, now],
+        // Sync steps and sleep_minutes into daily_habit_logs safely
+        if p.steps.is_some() || p.sleep_minutes.is_some() {
+            let habit_id = format!("habit-{}-{}", clean_uid, p.date);
+            let steps_val = p.steps.unwrap_or(0);
+            let sleep_val = p.sleep_minutes.unwrap_or(0);
+            conn.execute(
+                "INSERT INTO daily_habit_logs (id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, is_rest_day, updated_at)
+                 VALUES (?1, ?2, ?3, 0, ?4, 3, ?5, 0, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    steps = MAX(excluded.steps, daily_habit_logs.steps),
+                    sleep_minutes = MAX(excluded.sleep_minutes, daily_habit_logs.sleep_minutes),
+                    updated_at = MAX(excluded.updated_at, daily_habit_logs.updated_at);",
+                params![habit_id, clean_uid, p.date, sleep_val, steps_val, now],
             )?;
         }
         Ok(())
+    }
+
+    /// Transactional batch save for Apple Health XML or Health Connect multi-day imports
+    pub fn save_health_connect_batch(&mut self, records: &[HealthConnectPayload]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut count = 0;
+        for rec in records {
+            if rec.date.trim().is_empty() {
+                continue;
+            }
+            Self::upsert_health_connect_conn(&tx, rec, now)?;
+            count += 1;
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
+    /// Retrieve recent synced health records for display in app
+    pub fn get_health_connect_logs(
+        &self,
+        user_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<HealthConnectRecord>> {
+        let mut results = Vec::new();
+        let limit_i64 = limit.min(100) as i64;
+        if let Some(uid) = user_id.filter(|s| !s.trim().is_empty()) {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, user_id, source, date, steps, active_calories, heart_rate_avg, sleep_minutes, distance_km, updated_at
+                 FROM health_connect_logs
+                 WHERE user_id = ?1
+                 ORDER BY date DESC, updated_at DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![uid.trim(), limit_i64], |row| {
+                Ok(HealthConnectRecord {
+                    id: row.get(0)?,
+                    user_id: row.get(1)?,
+                    source: row.get(2)?,
+                    date: row.get(3)?,
+                    steps: row.get(4)?,
+                    active_calories: row.get(5)?,
+                    heart_rate_avg: row.get(6)?,
+                    sleep_minutes: row.get(7)?,
+                    distance_km: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?;
+            for item in rows {
+                results.push(item?);
+            }
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, user_id, source, date, steps, active_calories, heart_rate_avg, sleep_minutes, distance_km, updated_at
+                 FROM health_connect_logs
+                 ORDER BY date DESC, updated_at DESC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![limit_i64], |row| {
+                Ok(HealthConnectRecord {
+                    id: row.get(0)?,
+                    user_id: row.get(1)?,
+                    source: row.get(2)?,
+                    date: row.get(3)?,
+                    steps: row.get(4)?,
+                    active_calories: row.get(5)?,
+                    heart_rate_avg: row.get(6)?,
+                    sleep_minutes: row.get(7)?,
+                    distance_km: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?;
+            for item in rows {
+                results.push(item?);
+            }
+        }
+        Ok(results)
     }
 
     /// User-scoped snapshot retrieval for multi-user support
@@ -784,9 +919,10 @@ impl Database {
 
         // Daily habit logs scoped to user
         {
-            let mut stmt = self.conn.prepare("SELECT id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, updated_at FROM daily_habit_logs WHERE user_id = ?1 ORDER BY date DESC")?;
+            let mut stmt = self.conn.prepare("SELECT id, user_id, date, water_ml, sleep_minutes, sleep_quality, steps, is_rest_day, updated_at FROM daily_habit_logs WHERE user_id = ?1 ORDER BY date DESC")?;
             let rows = stmt.query_map(params![user_id], |row| {
                 let qual: i64 = row.get(5)?;
+                let rest_val: i64 = row.get(7)?;
                 Ok(DailyHabitLog {
                     id: row.get(0)?,
                     user_id: row.get(1)?,
@@ -795,7 +931,8 @@ impl Database {
                     sleep_minutes: row.get(4)?,
                     sleep_quality: qual as u8,
                     steps: row.get(6)?,
-                    updated_at: row.get(7)?,
+                    is_rest_day: rest_val != 0,
+                    updated_at: row.get(8)?,
                 })
             })?;
             for item in rows {

@@ -137,7 +137,7 @@ export const BodyMetricsSection: React.FC<BodyMetricsSectionProps> = ({
                 required
                 value={weightInput}
                 onChange={(e) => setWeightInput(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
               />
             </div>
             <div>
@@ -152,7 +152,7 @@ export const BodyMetricsSection: React.FC<BodyMetricsSectionProps> = ({
                 placeholder="Opsional"
                 value={neckInput}
                 onChange={(e) => setNeckInput(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums placeholder:font-normal placeholder:text-ink-3"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums placeholder:font-normal placeholder:text-ink-3"
               />
             </div>
             <div>
@@ -167,7 +167,7 @@ export const BodyMetricsSection: React.FC<BodyMetricsSectionProps> = ({
                 placeholder="Opsional"
                 value={waistInput}
                 onChange={(e) => setWaistInput(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums placeholder:font-normal placeholder:text-ink-3"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums placeholder:font-normal placeholder:text-ink-3"
               />
             </div>
             <div>
@@ -182,7 +182,7 @@ export const BodyMetricsSection: React.FC<BodyMetricsSectionProps> = ({
                 placeholder="Opsional"
                 value={hipInput}
                 onChange={(e) => setHipInput(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums placeholder:font-normal placeholder:text-ink-3"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums placeholder:font-normal placeholder:text-ink-3"
               />
             </div>
           </div>

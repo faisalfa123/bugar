@@ -152,6 +152,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/cast/status", get(api::workout_cast_status_handler))
         .route("/api/health-connect/sync", post(api::health_connect_sync_handler))
         .route("/api/health-connect/status", get(api::health_connect_status_handler))
+        .route("/api/health-connect/logs", get(api::health_connect_logs_handler))
+        .route("/api/health-connect/import-batch", post(api::health_connect_batch_handler))
         .route("/api/media/*path", get(api::media_file_handler))
         .route("/api/sync", get(api::sync_get_handler).post(api::sync_post_handler))
         .route("/api/food-logs/:id", delete(api::delete_food_log_handler))

@@ -108,7 +108,7 @@ export const NewRoutineSheet: React.FC<NewRoutineSheetProps> = ({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Contoh: Latihan Dada & Lengan di Rumah"
-            className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
           />
         </div>
 
@@ -123,7 +123,7 @@ export const NewRoutineSheet: React.FC<NewRoutineSheetProps> = ({
             value={focus}
             onChange={(e) => setFocus(e.target.value)}
             placeholder="Contoh: Dada, Bahu, dan Trisep"
-            className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
           />
         </div>
 
@@ -144,7 +144,7 @@ export const NewRoutineSheet: React.FC<NewRoutineSheetProps> = ({
                 }
               }}
               placeholder="Ketik nama gerakan lalu tekan Tambah"
-              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
             />
             <button
               type="button"
@@ -205,7 +205,7 @@ export const NewRoutineSheet: React.FC<NewRoutineSheetProps> = ({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Catatan singkat seperti jeda istirahat atau target beban"
-            className="w-full p-3 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+            className="w-full p-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
           />
         </div>
 

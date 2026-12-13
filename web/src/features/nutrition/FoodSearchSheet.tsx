@@ -76,7 +76,7 @@ export const FoodSearchSheet: React.FC<FoodSearchSheetProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Cari nasi, ayam, tempe, soto, telur..."
-              className="w-full min-h-[46px] pl-10 pr-4 rounded-xl bg-surface-2 border border-line text-sm text-ink placeholder:text-ink-3"
+              className="w-full min-h-[46px] pl-10 pr-4 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink placeholder:text-ink-3"
             />
           </div>
         </div>

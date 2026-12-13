@@ -6,7 +6,7 @@ import {
   Trophy,
   Gear,
   Check,
-  Info,
+  Heart,
 } from '@phosphor-icons/react';
 import {
   UserProfile,
@@ -15,9 +15,9 @@ import {
   WorkoutLog,
   CardioLog,
   FatBurnerLog,
+  HealthConnectRecord,
 } from '../../types';
 import { PersonalRecordItem } from '../../hooks/useBugarData';
-import { healthBridge } from '../../services/healthBridge';
 import { useAuth } from '../../services/authContext';
 import { BodyMetricsSection } from './BodyMetricsSection';
 import { ProgressRow } from '../../components/ui/ProgressRow';
@@ -26,6 +26,7 @@ interface ProfileViewProps {
   profile: UserProfile;
   bodyMetrics: BodyMetricLog[];
   todayHabit: DailyHabitLog;
+  latestHealthRecord?: HealthConnectRecord | null;
   workoutLogs: WorkoutLog[];
   cardioLogs: CardioLog[];
   fatBurnerLogs: FatBurnerLog[];
@@ -34,12 +35,14 @@ interface ProfileViewProps {
   onSaveBodyMetric: (metric: BodyMetricLog) => void;
   onUpdateHabit: (habit: DailyHabitLog) => void;
   onOpenSettings: () => void;
+  onOpenHealthSync: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   bodyMetrics,
   todayHabit,
+  latestHealthRecord,
   workoutLogs,
   cardioLogs,
   fatBurnerLogs,
@@ -48,6 +51,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSaveBodyMetric,
   onUpdateHabit,
   onOpenSettings,
+  onOpenHealthSync,
 }) => {
   const { account, setShowAuthModal } = useAuth();
   const [sleepHours, setSleepHours] = useState(
@@ -55,7 +59,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   );
   const [sleepQuality, setSleepQuality] = useState(todayHabit.sleep_quality || 4);
   const [sleepSaved, setSleepSaved] = useState(false);
-  const [bridgeMsg, setBridgeMsg] = useState<string | null>(null);
 
   const totalSessions = workoutLogs.length + cardioLogs.length + fatBurnerLogs.length;
   const initials = profile.name
@@ -81,15 +84,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setTimeout(() => setSleepSaved(false), 2500);
   };
 
-  const handleCheckNativeSync = async () => {
-    const res = await healthBridge.syncTodayStats();
-    setBridgeMsg(res.message);
-  };
-
   return (
     <div className="space-y-5">
       {/* Profile Summary Card */}
-      <section className="card-surface rounded-2xl p-5">
+      <section className="card-surface rounded-2xl p-5 stagger-item" style={{ '--stagger-i': 0 } as React.CSSProperties}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-14 h-14 rounded-full bg-primary-soft text-brand-on-soft font-extrabold text-lg flex items-center justify-center shrink-0">
@@ -108,7 +106,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAuthModal(true)}
-                className="min-h-[44px] px-3.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs"
+                className="min-h-[44px] px-3.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs btn-press"
               >
                 Masuk Akun
               </button>
@@ -116,7 +114,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="min-h-[44px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-xs inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-xs inline-flex items-center gap-1.5 btn-press"
             >
               <Gear size={15} weight="bold" aria-hidden="true" />
               Pengaturan
@@ -168,7 +166,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         <div className="w-full h-2.5 rounded-full bg-surface-3 overflow-hidden">
           <div
-            className="h-full rounded-full bg-secondary transition-all duration-300"
+            className="h-full rounded-full bg-secondary transition-all duration-500"
             style={{ width: `${waterPct}%` }}
           />
         </div>
@@ -179,7 +177,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={() =>
               onUpdateHabit({ ...todayHabit, water_ml: todayHabit.water_ml + 250 })
             }
-            className="min-h-[44px] rounded-xl bg-secondary-soft text-secondary font-bold text-xs hover:opacity-90"
+            className="min-h-[44px] rounded-xl bg-secondary-soft text-secondary font-bold text-xs hover:opacity-90 btn-press"
           >
             +250 ml (Gelas)
           </button>
@@ -188,7 +186,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={() =>
               onUpdateHabit({ ...todayHabit, water_ml: todayHabit.water_ml + 500 })
             }
-            className="min-h-[44px] rounded-xl bg-secondary-soft text-secondary font-bold text-xs hover:opacity-90"
+            className="min-h-[44px] rounded-xl bg-secondary-soft text-secondary font-bold text-xs hover:opacity-90 btn-press"
           >
             +500 ml (Botol)
           </button>
@@ -200,7 +198,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 water_ml: Math.max(0, todayHabit.water_ml - 250),
               })
             }
-            className="min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink-2 font-bold text-xs"
+            className="min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink-2 font-bold text-xs btn-press"
           >
             Kurangi 250 ml
           </button>
@@ -235,7 +233,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 max="24"
                 value={sleepHours}
                 onChange={(e) => setSleepHours(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
               />
             </div>
 
@@ -247,7 +245,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     key={n}
                     type="button"
                     onClick={() => setSleepQuality(n)}
-                    className={`min-h-[42px] rounded-xl border text-xs font-bold ${
+                    className={`min-h-[44px] rounded-xl border text-xs font-bold btn-press ${
                       sleepQuality === n
                         ? 'bg-tertiary-soft border-tertiary text-tertiary'
                         : 'bg-surface-2 border-line text-ink-2'
@@ -263,20 +261,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             type="button"
             onClick={handleSaveSleep}
-            className="w-full min-h-[46px] rounded-xl bg-tertiary text-white font-bold text-sm inline-flex items-center justify-center gap-1.5"
+            className="w-full min-h-[46px] rounded-xl bg-tertiary text-white font-bold text-sm inline-flex items-center justify-center gap-1.5 btn-press"
           >
             <Check size={16} weight="bold" aria-hidden="true" />
             <span>{sleepSaved ? 'Catatan Tidur Disimpan' : 'Simpan Catatan Tidur'}</span>
           </button>
         </section>
 
-        {/* Steps */}
+        {/* Steps & Apple Health / Health Connect */}
         <section className="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Footprints size={18} weight="bold" className="text-brand-text" aria-hidden="true" />
-                <h3 className="text-base font-extrabold text-ink">Langkah Kaki</h3>
+                <h3 className="text-base font-extrabold text-ink">Langkah & Sinkronisasi</h3>
               </div>
               <span className="text-sm font-extrabold text-ink tabular-nums">
                 {todayHabit.steps.toLocaleString('id-ID')} langkah
@@ -284,13 +282,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <p className="text-xs text-ink-2 leading-relaxed">
-              Tambah langkah harian secara manual saat berjalan atau beraktivitas tanpa membawa ponsel.
+              Tambah langkah secara manual atau sinkronkan otomatis dari Apple Health (Pintasan iOS) dan Android Health Connect.
             </p>
 
-            {bridgeMsg && (
-              <div className="p-3 rounded-xl bg-surface-2 text-xs text-ink-2 flex items-start gap-2" role="status">
-                <Info size={16} className="text-secondary shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{bridgeMsg}</span>
+            {latestHealthRecord && (
+              <div className="p-3 rounded-xl bg-secondary-soft text-secondary text-xs font-semibold flex items-center justify-between gap-2">
+                <span>
+                  Terakhir masuk ({latestHealthRecord.date}):{' '}
+                  {latestHealthRecord.source === 'apple_health' ? 'Apple Health' : 'Health Connect'}
+                </span>
+                {latestHealthRecord.steps && (
+                  <span className="font-extrabold tabular-nums">
+                    {latestHealthRecord.steps.toLocaleString('id-ID')} lkh
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -302,24 +307,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onClick={() =>
                   onUpdateHabit({ ...todayHabit, steps: todayHabit.steps + 1000 })
                 }
-                className="min-h-[44px] rounded-xl bg-primary-soft text-brand-on-soft font-bold text-xs"
+                className="min-h-[44px] rounded-xl bg-primary-soft text-brand-on-soft font-bold text-xs btn-press"
               >
                 +1.000 Langkah
               </button>
               <button
                 type="button"
                 onClick={() => onUpdateHabit({ ...todayHabit, steps: 0 })}
-                className="min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink-2 font-bold text-xs"
+                className="min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink-2 font-bold text-xs btn-press"
               >
                 Atur Ulang ke 0
               </button>
             </div>
             <button
               type="button"
-              onClick={handleCheckNativeSync}
-              className="w-full min-h-[44px] rounded-xl border border-line hover:bg-surface-2 text-ink font-semibold text-xs"
+              onClick={onOpenHealthSync}
+              className="w-full min-h-[44px] rounded-xl border border-line hover:bg-surface-2 text-ink font-semibold text-xs inline-flex items-center justify-center gap-1.5 btn-press"
             >
-              Cek Sinkronisasi Apple Health / Google Fit
+              <Heart size={15} weight="bold" className="text-brand-text" aria-hidden="true" />
+              Atur Sinkronisasi Apple Health & Android
             </button>
           </div>
         </section>

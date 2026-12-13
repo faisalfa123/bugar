@@ -34,6 +34,13 @@ const DAILY_NAV: { id: MainTab; label: string; Icon: React.ElementType }[] = [
   { id: 'profile', label: 'Profil', Icon: User },
 ];
 
+const BOTTOM_SLOT_INDEX: Partial<Record<MainTab, number>> = {
+  today: 0,
+  nutrition: 1,
+  workout: 3,
+  profile: 4,
+};
+
 export const AppShell: React.FC<AppShellProps> = ({
   currentTab,
   onTabChange,
@@ -46,8 +53,15 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [gearSpinKey, setGearSpinKey] = useState(0);
 
   const serverConnected = Boolean(syncState.serverHealth);
+  const activeSlotIndex = BOTTOM_SLOT_INDEX[currentTab] ?? -1;
+
+  const handleOpenSettings = () => {
+    setGearSpinKey((k) => k + 1);
+    onTabChange('settings');
+  };
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
@@ -65,7 +79,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={() => setSidebarCollapsed((c) => !c)}
             aria-expanded={!sidebarCollapsed}
             aria-label={sidebarCollapsed ? 'Lebarkan bilah samping' : 'Ciutkan bilah samping'}
-            className="w-11 h-11 rounded-xl hover:bg-surface-2 text-ink-2 hover:text-ink flex items-center justify-center transition-colors shrink-0"
+            className="w-11 h-11 rounded-xl hover:bg-surface-2 text-ink-2 hover:text-ink flex items-center justify-center btn-press shrink-0"
           >
             <SidebarSimple size={20} weight="regular" aria-hidden="true" />
           </button>
@@ -76,7 +90,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={onQuickAction}
             aria-label="Catat cepat"
-            className={`w-full min-h-[44px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors ${
+            className={`w-full min-h-[44px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm flex items-center justify-center gap-2 btn-press ${
               sidebarCollapsed ? 'px-0' : 'px-4'
             }`}
           >
@@ -100,7 +114,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     onClick={() => onTabChange(id)}
                     aria-label={label}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative w-full min-h-[44px] rounded-xl flex items-center gap-3 transition-colors ${
+                    className={`relative w-full min-h-[44px] rounded-xl flex items-center gap-3 btn-press ${
                       sidebarCollapsed ? 'justify-center px-0' : 'px-3'
                     } ${
                       isActive
@@ -110,7 +124,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   >
                     {isActive && (
                       <span
-                        className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-brand"
+                        className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-brand animate-pop-in"
                         aria-hidden="true"
                       />
                     )}
@@ -128,10 +142,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             )}
             <button
               type="button"
-              onClick={() => onTabChange('settings')}
+              onClick={handleOpenSettings}
               aria-label="Pengaturan"
               aria-current={currentTab === 'settings' ? 'page' : undefined}
-              className={`relative w-full min-h-[44px] rounded-xl flex items-center gap-3 transition-colors ${
+              className={`relative w-full min-h-[44px] rounded-xl flex items-center gap-3 btn-press ${
                 sidebarCollapsed ? 'justify-center px-0' : 'px-3'
               } ${
                 currentTab === 'settings'
@@ -141,11 +155,17 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               {currentTab === 'settings' && (
                 <span
-                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-brand"
+                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-brand animate-pop-in"
                   aria-hidden="true"
                 />
               )}
-              <Gear size={20} weight={currentTab === 'settings' ? 'fill' : 'regular'} aria-hidden="true" />
+              <Gear
+                key={`side-gear-${gearSpinKey}`}
+                size={20}
+                weight={currentTab === 'settings' ? 'fill' : 'regular'}
+                className={gearSpinKey > 0 ? 'animate-gear-spin' : ''}
+                aria-hidden="true"
+              />
               {!sidebarCollapsed && <span className="text-sm truncate">Pengaturan</span>}
             </button>
           </div>
@@ -156,7 +176,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={onToggleTheme}
             aria-label={themeMode === 'dark' ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
-            className={`w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink text-xs font-semibold flex items-center gap-2.5 transition-colors ${
+            className={`w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink text-xs font-semibold flex items-center gap-2.5 btn-press ${
               sidebarCollapsed ? 'justify-center px-0' : 'px-3'
             }`}
           >
@@ -174,7 +194,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={onManualSync}
             aria-label="Sinkronisasi data dengan server"
-            className={`w-full min-h-[44px] rounded-xl border border-line hover:bg-surface-2 text-xs text-ink-2 flex items-center gap-2.5 transition-colors ${
+            className={`w-full min-h-[44px] rounded-xl border border-line hover:bg-surface-2 text-xs text-ink-2 flex items-center gap-2.5 btn-press ${
               sidebarCollapsed ? 'justify-center px-0' : 'px-3'
             }`}
           >
@@ -213,7 +233,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={themeMode === 'dark' ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
-                className="w-11 h-11 rounded-xl hover:bg-surface-2 text-ink flex items-center justify-center transition-colors"
+                className="w-11 h-11 rounded-xl hover:bg-surface-2 text-ink flex items-center justify-center btn-press"
               >
                 {themeMode === 'dark' ? (
                   <Sun size={20} weight="regular" aria-hidden="true" />
@@ -223,18 +243,20 @@ export const AppShell: React.FC<AppShellProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onTabChange('settings')}
+                onClick={handleOpenSettings}
                 aria-label="Buka Pengaturan"
                 aria-current={currentTab === 'settings' ? 'page' : undefined}
-                className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors ${
+                className={`w-11 h-11 rounded-xl flex items-center justify-center btn-press ${
                   currentTab === 'settings'
                     ? 'bg-primary-soft text-brand-on-soft'
                     : 'hover:bg-surface-2 text-ink'
                 }`}
               >
                 <Gear
+                  key={`top-gear-${gearSpinKey}`}
                   size={20}
                   weight={currentTab === 'settings' ? 'fill' : 'regular'}
+                  className={gearSpinKey > 0 ? 'animate-gear-spin' : ''}
                   aria-hidden="true"
                 />
               </button>
@@ -257,10 +279,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        {/* Scrollable Content */}
+        {/* Scrollable Content with Animated Tab Transition */}
         <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:pb-12">
           <h1 className="sr-only lg:hidden">{pageTitle}</h1>
-          {children}
+          <div key={currentTab} className="animate-tab-enter">
+            {children}
+          </div>
         </main>
       </div>
 
@@ -269,7 +293,25 @@ export const AppShell: React.FC<AppShellProps> = ({
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface border-t border-line safe-bottom"
         aria-label="Navigasi bawah"
       >
-        <div className="max-w-lg mx-auto px-2 py-1.5 grid grid-cols-5 items-center gap-1">
+        <div className="relative max-w-lg mx-auto py-1.5 grid grid-cols-5 items-center">
+          {/* Gliding spring indicator pill */}
+          {activeSlotIndex >= 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1.5 left-0 right-0 h-8 grid grid-cols-5"
+            >
+              <div
+                className="flex items-center justify-center"
+                style={{
+                  transform: `translate3d(${activeSlotIndex * 100}%, 0, 0)`,
+                  transition: 'transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+                }}
+              >
+                <span className="w-12 h-7 rounded-full bg-primary-soft" />
+              </div>
+            </div>
+          )}
+
           {DAILY_NAV.slice(0, 2).map(({ id, label, Icon }) => {
             const isActive = currentTab === id;
             return (
@@ -278,30 +320,34 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={() => onTabChange(id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`min-h-[48px] min-w-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                className={`relative z-10 min-h-[48px] min-w-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 btn-press ${
                   isActive
                     ? 'text-brand-text font-bold'
                     : 'text-ink-2 hover:text-ink font-medium'
                 }`}
               >
                 <span
-                  className={`px-3 py-1 rounded-full transition-colors ${
-                    isActive ? 'bg-primary-soft text-brand-on-soft' : ''
-                  }`}
+                  className="px-3 py-1 rounded-full transition-transform duration-200"
+                  style={{ transform: isActive ? 'scale(1.08)' : 'scale(1)' }}
                 >
-                  <Icon size={20} weight={isActive ? 'fill' : 'regular'} aria-hidden="true" />
+                  <Icon
+                    size={20}
+                    weight={isActive ? 'fill' : 'regular'}
+                    className={isActive ? 'text-brand-on-soft' : ''}
+                    aria-hidden="true"
+                  />
                 </span>
                 <span className="text-[11px] leading-tight truncate">{label}</span>
               </button>
             );
           })}
 
-          <div className="flex items-center justify-center">
+          <div className="relative z-10 flex items-center justify-center">
             <button
               type="button"
               onClick={onQuickAction}
               aria-label="Catat cepat"
-              className="w-12 h-11 rounded-xl bg-brand hover:bg-brand-hover active:scale-95 text-white flex items-center justify-center transition-colors"
+              className="w-12 h-11 rounded-xl bg-brand hover:bg-brand-hover text-white flex items-center justify-center btn-press shadow-sm"
             >
               <Plus size={22} weight="bold" aria-hidden="true" />
             </button>
@@ -315,18 +361,22 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={() => onTabChange(id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`min-h-[48px] min-w-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                className={`relative z-10 min-h-[48px] min-w-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 btn-press ${
                   isActive
                     ? 'text-brand-text font-bold'
                     : 'text-ink-2 hover:text-ink font-medium'
                 }`}
               >
                 <span
-                  className={`px-3 py-1 rounded-full transition-colors ${
-                    isActive ? 'bg-primary-soft text-brand-on-soft' : ''
-                  }`}
+                  className="px-3 py-1 rounded-full transition-transform duration-200"
+                  style={{ transform: isActive ? 'scale(1.08)' : 'scale(1)' }}
                 >
-                  <Icon size={20} weight={isActive ? 'fill' : 'regular'} aria-hidden="true" />
+                  <Icon
+                    size={20}
+                    weight={isActive ? 'fill' : 'regular'}
+                    className={isActive ? 'text-brand-on-soft' : ''}
+                    aria-hidden="true"
+                  />
                 </span>
                 <span className="text-[11px] leading-tight truncate">{label}</span>
               </button>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface ProgressRowProps {
   icon?: React.ReactNode;
@@ -21,6 +21,20 @@ export const ProgressRow: React.FC<ProgressRowProps> = ({
   trailingAction,
   onClick,
 }) => {
+  const [animatedWidth, setAnimatedWidth] = useState(0);
+
+  useEffect(() => {
+    if (progressPct === undefined) return;
+    setAnimatedWidth(0);
+    const target = Math.max(0, Math.min(100, progressPct));
+    const raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setAnimatedWidth(target);
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [progressPct]);
+
   const inner = (
     <div className="w-full">
       <div className="flex items-center justify-between gap-3">
@@ -50,8 +64,11 @@ export const ProgressRow: React.FC<ProgressRowProps> = ({
       {progressPct !== undefined && (
         <div className="mt-2.5 w-full h-1.5 rounded-full bg-surface-3 overflow-hidden">
           <div
-            className="h-full rounded-full bg-brand-graphic transition-all duration-300"
-            style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+            className="h-full rounded-full bg-brand-graphic"
+            style={{
+              width: `${animatedWidth}%`,
+              transition: 'width 620ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
           />
         </div>
       )}
@@ -63,7 +80,7 @@ export const ProgressRow: React.FC<ProgressRowProps> = ({
       <button
         type="button"
         onClick={onClick}
-        className="w-full text-left py-3 px-1 rounded-xl hover:bg-surface-2/70 transition-colors min-h-[44px]"
+        className="w-full text-left py-3 px-1 rounded-xl hover:bg-surface-2/70 btn-press min-h-[44px]"
       >
         {inner}
       </button>

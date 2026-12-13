@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from '@phosphor-icons/react';
 
 interface BottomSheetProps {
@@ -47,9 +48,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     };
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4"
       role="dialog"
@@ -60,7 +61,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       }}
     >
       <div
-        className={`w-full ${maxWidthClass} max-h-[90dvh] flex flex-col bg-surface border border-line rounded-t-3xl sm:rounded-2xl shadow-xl safe-bottom overflow-hidden`}
+        className={`w-full ${maxWidthClass} max-h-[90dvh] flex flex-col bg-surface border border-line rounded-t-3xl sm:rounded-2xl shadow-xl safe-bottom overflow-hidden animate-tab-enter`}
       >
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-line shrink-0">
           <div className="min-w-0">
@@ -84,6 +85,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

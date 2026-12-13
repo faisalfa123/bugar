@@ -149,7 +149,31 @@ export interface DailyHabitLog {
   sleep_minutes: number;
   sleep_quality: number; // 1 to 5
   steps: number;
+  is_rest_day?: boolean;
   updated_at: number;
+}
+
+export interface HealthConnectRecord {
+  id: string;
+  user_id: string;
+  source: string;
+  date: string;
+  steps?: number | null;
+  active_calories?: number | null;
+  heart_rate_avg?: number | null;
+  sleep_minutes?: number | null;
+  distance_km?: number | null;
+  updated_at: number;
+}
+
+export interface HealthConnectStatus {
+  apple_health_ready: boolean;
+  health_connect_ready: boolean;
+  google_fit_deprecated?: boolean;
+  web_bluetooth_ready: boolean;
+  endpoint_webhook: string;
+  endpoint_batch?: string;
+  latest_record?: HealthConnectRecord | null;
 }
 
 export interface SyncPayload {

@@ -3,7 +3,7 @@ import {
   User,
   Sun,
   Moon,
-  Watch,
+  Heart,
   Television,
   HardDrive,
   DownloadSimple,
@@ -239,7 +239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
               />
             </div>
             <div>
@@ -250,7 +250,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 id="set-gender"
                 value={gender}
                 onChange={(e) => setGender(e.target.value as GenderType)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
               >
                 <option value="male">Laki-laki</option>
                 <option value="female">Perempuan</option>
@@ -271,7 +271,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 required
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
               />
             </div>
             <div>
@@ -286,7 +286,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 required
                 value={height}
                 onChange={(e) => setHeight(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
               />
             </div>
             <div>
@@ -302,7 +302,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 required
                 value={weight}
                 onChange={(e) => setWeight(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
               />
             </div>
           </div>
@@ -316,7 +316,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 id="set-activity"
                 value={activity}
                 onChange={(e) => setActivity(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
               >
                 <option value="1.2">Jarang olahraga</option>
                 <option value="1.375">Ringan (1-3x seminggu)</option>
@@ -333,7 +333,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 id="set-goal"
                 value={goal}
                 onChange={(e) => setGoal(e.target.value as GoalType)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
               >
                 <option value="fat_loss">Turun Berat Badan</option>
                 <option value="maintenance">Jaga Kebugaran</option>
@@ -344,7 +344,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             type="submit"
-            className="w-full min-h-[46px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm inline-flex items-center justify-center gap-1.5"
+            className="w-full min-h-[46px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm inline-flex items-center justify-center gap-1.5 btn-press"
           >
             <Check size={16} weight="bold" aria-hidden="true" />
             <span>{profileSaved ? 'Target Baru Tersimpan' : 'Hitung Ulang & Simpan Target'}</span>
@@ -368,7 +368,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowLogoutConfirm(true)}
-              className="w-full min-h-[44px] rounded-xl bg-danger-soft text-danger font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px] rounded-xl bg-danger-soft text-danger font-bold text-xs inline-flex items-center justify-center gap-1.5 btn-press"
             >
               <SignOut size={16} weight="bold" aria-hidden="true" />
               Keluar dari Akun
@@ -377,7 +377,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowAuthModal(true)}
-              className="w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5 btn-press"
             >
               <SignIn size={16} weight="bold" aria-hidden="true" />
               Masuk atau Daftar Akun
@@ -387,20 +387,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <section className="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
           <div>
-            <h3 className="text-base font-extrabold text-ink">Perangkat & Layar Tambahan</h3>
+            <h3 className="text-base font-extrabold text-ink">Apple Health & Layar Tambahan</h3>
             <p className="text-xs text-ink-2 mt-1">
-              Sambungkan sensor detak jantung Bluetooth atau tampilkan latihan di layar TV melalui jaringan lokal.
+              Ambil data langkah & tidur dari Apple Health (Pintasan / export.xml) atau Android Health Connect, serta tampilan layar TV.
             </p>
           </div>
 
           <button
             type="button"
             onClick={onOpenMultiConnect}
-            className="w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs inline-flex items-center justify-center gap-2"
+            className="w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs inline-flex items-center justify-center gap-2 btn-press"
           >
-            <Watch size={16} weight="bold" aria-hidden="true" />
+            <Heart size={16} weight="bold" className="text-brand-text" aria-hidden="true" />
             <Television size={16} weight="bold" aria-hidden="true" />
-            <span>Buka Koneksi Perangkat</span>
+            <span>Atur Sinkronisasi Kesehatan</span>
           </button>
         </section>
       </div>
@@ -426,7 +426,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={handleExport}
-            className="min-h-[52px] p-3.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-left flex items-center gap-3 transition-colors"
+            className="min-h-[52px] p-3.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-left flex items-center gap-3 btn-press"
           >
             <DownloadSimple size={20} weight="bold" className="text-brand-text shrink-0" aria-hidden="true" />
             <div>
@@ -447,7 +447,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="w-full min-h-[52px] p-3.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-left flex items-center gap-3 transition-colors"
+              className="w-full min-h-[52px] p-3.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-left flex items-center gap-3 btn-press"
             >
               <UploadSimple size={20} weight="bold" className="text-secondary shrink-0" aria-hidden="true" />
               <div>
@@ -499,7 +499,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
               placeholder="http://192.168.1.100:1200"
-              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-xs font-semibold text-ink"
+              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-xs font-semibold text-ink"
             />
             <button
               type="button"
@@ -507,7 +507,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 syncService.setServerUrl(serverUrl);
                 onManualSync();
               }}
-              className="min-h-[44px] px-4 rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5 btn-press"
             >
               <ArrowsClockwise size={15} className={syncState.isSyncing ? 'animate-spin' : ''} aria-hidden="true" />
               Sinkronkan

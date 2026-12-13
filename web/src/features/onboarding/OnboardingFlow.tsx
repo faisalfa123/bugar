@@ -179,7 +179,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   max={100}
                   value={age}
                   onChange={(e) => setAge(e.target.value)}
-                  className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-sm font-bold text-ink tabular-nums"
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-base sm:text-sm font-bold text-ink tabular-nums"
                 />
               </div>
               <div>
@@ -193,7 +193,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   max={230}
                   value={heightCm}
                   onChange={(e) => setHeightCm(e.target.value)}
-                  className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-sm font-bold text-ink tabular-nums"
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-base sm:text-sm font-bold text-ink tabular-nums"
                 />
               </div>
               <div>
@@ -208,7 +208,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   max={250}
                   value={weightKg}
                   onChange={(e) => setWeightKg(e.target.value)}
-                  className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-sm font-bold text-ink tabular-nums"
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-base sm:text-sm font-bold text-ink tabular-nums"
                 />
               </div>
             </div>
@@ -221,7 +221,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 id="onboard-activity"
                 value={activity}
                 onChange={(e) => setActivity(e.target.value)}
-                className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-sm text-ink"
+                className="w-full min-h-[46px] px-3 rounded-xl bg-surface border border-line-strong text-base sm:text-sm text-ink"
               >
                 <option value="1.2">Banyak duduk / jarang olahraga</option>
                 <option value="1.375">Olahraga ringan 1 sampai 3 hari/minggu</option>

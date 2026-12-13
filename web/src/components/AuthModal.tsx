@@ -107,7 +107,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Contoh: budi_sehat"
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
             />
           </div>
 
@@ -123,7 +123,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Contoh: Budi"
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
               />
             </div>
           )}
@@ -139,7 +139,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimal 4 karakter"
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
             />
           </div>
 
@@ -158,7 +158,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                     max="100"
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
                   />
                 </div>
                 <div>
@@ -169,7 +169,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                     id="auth-gender"
                     value={gender}
                     onChange={(e) => setGender(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
                   >
                     <option value="male">Laki-laki</option>
                     <option value="female">Perempuan</option>
@@ -186,7 +186,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                     max="230"
                     value={heightCm}
                     onChange={(e) => setHeightCm(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
                   />
                 </div>
                 <div>
@@ -201,7 +201,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                     max="250"
                     value={weightKg}
                     onChange={(e) => setWeightKg(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-sm font-bold text-ink tabular-nums"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm font-bold text-ink tabular-nums"
                   />
                 </div>
               </div>
@@ -213,7 +213,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                   id="auth-goal"
                   value={goal}
                   onChange={(e) => setGoal(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-sm text-ink"
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-surface-2 border border-line text-base sm:text-sm text-ink"
                 >
                   <option value="fat_loss">Turun Berat Badan</option>
                   <option value="maintenance">Jaga Kebugaran</option>
