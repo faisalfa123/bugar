@@ -164,18 +164,19 @@ const COOLDOWN_CYCLE: GuidedStep[] = [
 
 const WARMUP_GYM: GuidedStep[] = [
   {
-    name: 'Kardio Pengantar 3 Menit',
+    name: 'Pemanasan Dinamis & Aktivasi Suhu',
     durationSeconds: 120,
-    instruction: 'Jalan cepat di treadmill, sepeda statis ringan, atau jumping jack pelan untuk menaikkan suhu tubuh.',
-    guideId: 'aerobic-gymnastics',
+    instruction: 'Jalan cepat di tempat (marching), sepeda statis ringan, atau jumping jack pelan untuk menaikkan suhu tubuh sebelum beban.',
+    guideId: 'dynamic-warmup',
   },
   {
     name: 'Mobilitas Bahu, Skapula & Toraks',
     durationSeconds: 90,
-    instruction: 'Lakukan arm circle, band pull-apart atau gerakan huruf Y-T-W untuk menyiapkan sendi bahu dan punggung.',
+    instruction: 'Lakukan arm circle lebar, rotasi torso, atau gerakan huruf Y-T-W untuk menyiapkan sendi bahu dan punggung.',
+    guideId: 'dynamic-warmup',
   },
   {
-    name: 'Aktivitas Pinggul & Pemanasan Beban Kosong',
+    name: 'Aktivasi Pinggul & Pemanasan Beban Kosong',
     durationSeconds: 90,
     instruction: 'Lakukan 10 squat badan saja serta 1 set ringan gerakan pembuka sebelum beban kerja utama.',
     guideId: 'bodyweight-squat',
@@ -205,12 +206,13 @@ const WARMUP_HOME: GuidedStep[] = [
     name: 'Putar Sendi Leher, Bahu & Pinggul',
     durationSeconds: 60,
     instruction: 'Putar perlahan bahu ke belakang 10 kali, pinggul ke kiri dan kanan masing-masing 10 kali.',
+    guideId: 'dynamic-warmup',
   },
   {
     name: 'Marching & Jumping Jack Ringan',
     durationSeconds: 90,
     instruction: 'Jalan di tempat sambil angkat lutut, lanjutkan jumping jack atau step jack agar jantung siap.',
-    guideId: 'aerobic-gymnastics',
+    guideId: 'dynamic-warmup',
   },
   {
     name: 'World Greatest Stretch / Lunge Pelan',

@@ -10,6 +10,7 @@ import {
   FoodItem,
   CustomRoutine,
   HealthConnectRecord,
+  ServerAuthStatus,
 } from '../types';
 import { localDB } from '../services/db';
 import { syncService, SyncState } from '../services/syncService';
@@ -50,13 +51,14 @@ export interface PersonalRecordItem {
 }
 
 export function useBugarData() {
-  const { account } = useAuth();
+  const { account, isLoading: authLoading } = useAuth();
   const todayStr = getLocalDateStr();
   const activeUserId = account ? account.id : 'default-user';
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [serverStatus, setServerStatus] = useState<ServerAuthStatus | null>(null);
 
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [allFoodLogs, setAllFoodLogs] = useState<FoodLog[]>([]);
@@ -87,7 +89,7 @@ export function useBugarData() {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [
+      let [
         savedProfile,
         savedFoods,
         savedWorkouts,
@@ -98,7 +100,7 @@ export function useBugarData() {
         savedCustomFoods,
         savedRoutines,
       ] = await Promise.all([
-        localDB.getProfile(),
+        localDB.getProfile(activeUserId),
         localDB.getAllFoodLogs(),
         localDB.getWorkoutLogs(),
         localDB.getCardioLogs(),
@@ -109,22 +111,83 @@ export function useBugarData() {
         localDB.getCustomRoutines(),
       ]);
 
+      // If authenticated and local DB is missing this user's profile/data, pull from server first
+      if (account && !savedProfile) {
+        const pulled = await syncService.pullFromServer(account.id);
+        if (pulled) {
+          [
+            savedProfile,
+            savedFoods,
+            savedWorkouts,
+            savedCardio,
+            savedFatBurners,
+            savedMetrics,
+            savedHabits,
+          ] = await Promise.all([
+            localDB.getProfile(account.id),
+            localDB.getAllFoodLogs(),
+            localDB.getWorkoutLogs(),
+            localDB.getCardioLogs(),
+            localDB.getFatBurnerLogs(),
+            localDB.getBodyMetricLogs(),
+            localDB.getAllDailyHabitLogs(),
+          ]);
+        }
+      }
+
       const alreadyOnboarded = localStorage.getItem(ONBOARDED_KEY) === '1';
 
       if (savedProfile) {
         setProfile(savedProfile);
         setNeedsOnboarding(false);
+        setServerStatus(null);
         if (!alreadyOnboarded) {
           localStorage.setItem(ONBOARDED_KEY, '1');
         }
       } else {
-        setProfile({
-          ...DEFAULT_PROFILE,
-          id: activeUserId,
-          name: account ? account.displayName : 'Pengguna Bugar',
-          updated_at: Date.now(),
-        });
-        setNeedsOnboarding(!alreadyOnboarded);
+        // When local cache is empty, inspect server state without overwriting server data
+        const status = await syncService.checkAuthStatus();
+        if (status) {
+          setServerStatus(status);
+        }
+
+        if (!account && status?.has_profile && !status.has_accounts) {
+          const pulled = await syncService.pullFromServer();
+          if (pulled?.profile) {
+            [
+              savedProfile,
+              savedFoods,
+              savedWorkouts,
+              savedCardio,
+              savedFatBurners,
+              savedMetrics,
+              savedHabits,
+            ] = await Promise.all([
+              localDB.getProfile(),
+              localDB.getAllFoodLogs(),
+              localDB.getWorkoutLogs(),
+              localDB.getCardioLogs(),
+              localDB.getFatBurnerLogs(),
+              localDB.getBodyMetricLogs(),
+              localDB.getAllDailyHabitLogs(),
+            ]);
+          }
+        }
+
+        if (savedProfile) {
+          setProfile(savedProfile);
+          setNeedsOnboarding(false);
+          localStorage.setItem(ONBOARDED_KEY, '1');
+        } else {
+          // Keep updated_at = 0 so this placeholder never overwrites a real profile on the server
+          setProfile({
+            ...DEFAULT_PROFILE,
+            id: activeUserId,
+            name: account ? account.displayName : 'Pengguna Bugar',
+            updated_at: 0,
+          });
+          setNeedsOnboarding(!alreadyOnboarded);
+        }
       }
 
       setAllFoodLogs(savedFoods);
@@ -145,8 +208,22 @@ export function useBugarData() {
   }, [account, activeUserId]);
 
   useEffect(() => {
+    if (authLoading) return;
     loadAll();
+  }, [authLoading, loadAll]);
 
+  // Pull latest server snapshot when signing in to an account
+  useEffect(() => {
+    if (authLoading || !account) return;
+    syncService.pullFromServer(account.id).then((pulled) => {
+      if (pulled) {
+        loadAll();
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, account?.id]);
+
+  useEffect(() => {
     const unsubscribe = syncService.subscribe((state) => {
       setSyncState(state);
       if (state.serverHealth?.pin_protected && !syncService.getAuthToken()) {
@@ -156,7 +233,7 @@ export function useBugarData() {
 
     syncService.checkHealth();
     return () => unsubscribe();
-  }, [loadAll]);
+  }, []);
 
   // Derived today-only metrics (never mix lifetime logs into today's numbers)
   const todayFoodLogs = useMemo(
@@ -433,6 +510,7 @@ export function useBugarData() {
     isLoading,
     loadError,
     needsOnboarding,
+    serverStatus,
     todayStr,
     profile,
     allFoodLogs,

@@ -78,6 +78,23 @@ function findMatchingGuide(name: string, guideId?: string): ExerciseGuide | unde
   if (lower.includes('lari') || lower.includes('run')) return EXERCISE_GUIDES.find((g) => g.id === 'running-form');
   if (lower.includes('sepeda') || lower.includes('cycle')) return EXERCISE_GUIDES.find((g) => g.id === 'cycling-efficiency');
   if (lower.includes('renang') || lower.includes('swim')) return EXERCISE_GUIDES.find((g) => g.id === 'freestyle-swimming');
+  if (
+    lower.includes('pemanasan') ||
+    lower.includes('mobilitas') ||
+    lower.includes('putar sendi') ||
+    lower.includes('arm circle') ||
+    lower.includes('marching')
+  ) {
+    return EXERCISE_GUIDES.find((g) => g.id === 'dynamic-warmup');
+  }
+  if (
+    lower.includes('aerobik') ||
+    lower.includes('step-touch') ||
+    lower.includes('step jack') ||
+    lower.includes('jumping jack')
+  ) {
+    return EXERCISE_GUIDES.find((g) => g.id === 'aerobic-gymnastics');
+  }
   return undefined;
 }
 

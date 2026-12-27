@@ -1,8 +1,36 @@
+export type ExerciseAnimationType =
+  | 'pushup'
+  | 'squat'
+  | 'plank'
+  | 'pullup'
+  | 'lunge'
+  | 'bicep_curl'
+  | 'running'
+  | 'dynamic_warmup'
+  | 'aerobics'
+  | 'cycling'
+  | 'swimming';
+
+export interface ExerciseStepSpec {
+  shortLabel: string;
+  durationMs: number;
+  breath: 'Tarik napas' | 'Hembus napas' | 'Napas teratur';
+}
+
 export interface ExerciseGuide {
   id: string;
   name: string;
   nameEn: string;
-  category: 'Dada' | 'Kaki' | 'Punggung' | 'Core' | 'Bahu' | 'Lengan' | 'Kardio & Lari' | 'Senam & Fleksibilitas' | 'Sepeda & Renang';
+  category:
+    | 'Dada'
+    | 'Kaki'
+    | 'Punggung'
+    | 'Core'
+    | 'Bahu'
+    | 'Lengan'
+    | 'Kardio & Lari'
+    | 'Senam & Fleksibilitas'
+    | 'Sepeda & Renang';
   difficulty: 'Pemula' | 'Menengah' | 'Lanjutan';
   primaryMuscles: string[];
   secondaryMuscles: string[];
@@ -11,11 +39,10 @@ export interface ExerciseGuide {
   descriptionEn: string;
   setupSteps: string[];
   executionSteps: string[];
+  stepSpecs: ExerciseStepSpec[];
   commonMistakes: string[];
   proTips: string[];
-  animationType: 'pushup' | 'squat' | 'plank' | 'pullup' | 'lunge' | 'bicep_curl' | 'running' | 'aerobics' | 'cycling' | 'swimming';
-  videoUrl: string;
-  posterUrl: string;
+  animationType: ExerciseAnimationType;
 }
 
 export const EXERCISE_GUIDES: ExerciseGuide[] = [
@@ -42,6 +69,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Turun hingga dada berjarak 3-5 cm dari lantai, tahan 1 detik di posisi terbawah.',
       'Hembuskan napas kuat dan dorong lantai menjauh hingga lengan lurus kembali.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Turun terkontrol', durationMs: 2200, breath: 'Tarik napas' },
+      { shortLabel: 'Siku 45°', durationMs: 2000, breath: 'Tarik napas' },
+      { shortLabel: 'Tahan bawah', durationMs: 1800, breath: 'Napas teratur' },
+      { shortLabel: 'Dorong naik', durationMs: 2000, breath: 'Hembus napas' },
+    ],
     commonMistakes: [
       'Siku melebar 90 derajat ke samping yang memicu cedera sendi bahu.',
       'Pinggang melorot ke bawah karena otot perut tidak dikunci kencang.',
@@ -52,8 +85,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Gunakan incline push-up (tangan di bangku) jika belum kuat melakukan full push-up.'
     ],
     animationType: 'pushup',
-    videoUrl: '/media/pushup.mp4',
-    posterUrl: '/media/pushup-poster.jpg',
   },
   {
     id: 'pull-up',
@@ -77,6 +108,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Tarik hingga dagu melewati palang secara bersih, tahan 1 detik di puncak kontraksi.',
       'Turunkan tubuh kembali ke posisi dead hang secara terkontrol selama 2 detik.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Kunci skapula', durationMs: 1800, breath: 'Tarik napas' },
+      { shortLabel: 'Tarik siku turun', durationMs: 2200, breath: 'Hembus napas' },
+      { shortLabel: 'Dagu atas palang', durationMs: 1800, breath: 'Napas teratur' },
+      { shortLabel: 'Turun terkontrol', durationMs: 2200, breath: 'Tarik napas' },
+    ],
     commonMistakes: [
       'Mengayunkan kaki atau pinggul (kipping) untuk mencuri momentum.',
       'Tidak merentangkan lengan hingga lurus penuh di bagian bawah (half rep).',
@@ -87,8 +124,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Gunakan resistance band jika belum sanggup mengangkat beban tubuh sendiri.'
     ],
     animationType: 'pullup',
-    videoUrl: '/media/pullup.mp4',
-    posterUrl: '/media/pullup-poster.jpg',
   },
   {
     id: 'bodyweight-squat',
@@ -112,6 +147,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Pastikan lutut bergerak searah dengan jari kaki dan tidak roboh ke dalam.',
       'Dorong kuat melalui seluruh telapak kaki untuk kembali berdiri tegak dalam 1 detik.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Engsel pinggul', durationMs: 2000, breath: 'Tarik napas' },
+      { shortLabel: 'Turun sejajar', durationMs: 2400, breath: 'Tarik napas' },
+      { shortLabel: 'Tahan stabil', durationMs: 1800, breath: 'Napas teratur' },
+      { shortLabel: 'Dorong berdiri', durationMs: 1800, breath: 'Hembus napas' },
+    ],
     commonMistakes: [
       'Lutut roboh ke dalam (knee valgus) saat naik atau turun.',
       'Tumit terangkat dari lantai karena pergelangan kaki kaku.',
@@ -122,8 +163,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Buang napas kuat saat mendorong tubuh kembali ke atas.'
     ],
     animationType: 'squat',
-    videoUrl: '/media/squat.mp4',
-    posterUrl: '/media/squat-poster.jpg',
   },
   {
     id: 'plank',
@@ -147,6 +186,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Dorong lantai dengan siku secara aktif agar punggung atas tidak amblas.',
       'Bernapas teratur tanpa menahan napas selama durasi waktu latihan.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Kunci perut', durationMs: 2000, breath: 'Napas teratur' },
+      { shortLabel: 'Kencangkan glutes', durationMs: 2000, breath: 'Napas teratur' },
+      { shortLabel: 'Dorong siku aktif', durationMs: 2000, breath: 'Napas teratur' },
+      { shortLabel: 'Napas stabil', durationMs: 2400, breath: 'Napas teratur' },
+    ],
     commonMistakes: [
       'Pinggang melorot ke bawah yang memberi tekanan berlebih pada sendi lumbal.',
       'Bokong terangkat terlalu tinggi menyerupai segitiga.',
@@ -157,8 +202,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Kualitas form 30 detik jauh lebih efektif daripada 2 menit dengan form yang melorot.'
     ],
     animationType: 'plank',
-    videoUrl: '/media/plank.mp4',
-    posterUrl: '/media/plank-poster.jpg',
   },
   {
     id: 'walking-lunge',
@@ -181,6 +224,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Jaga torso tetap tegak lurus lantai.',
       'Dorong kuat melalui tumit kaki depan untuk kembali ke posisi awal.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Langkah maju', durationMs: 1800, breath: 'Tarik napas' },
+      { shortLabel: 'Tekuk lutut 90°', durationMs: 2200, breath: 'Tarik napas' },
+      { shortLabel: 'Torso tegak', durationMs: 1800, breath: 'Napas teratur' },
+      { shortLabel: 'Dorong kembali', durationMs: 2000, breath: 'Hembus napas' },
+    ],
     commonMistakes: [
       'Langkah terlalu pendek sehingga lutut depan tertekan tajam ke depan.',
       'Badan membungkuk ke depan sehingga menghilangkan beban dari panggul.'
@@ -189,8 +238,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Pertahankan torso tetap tegak lurus lantai untuk pembagian beban glutes dan quads yang merata.'
     ],
     animationType: 'lunge',
-    videoUrl: '/media/lunge.mp4',
-    posterUrl: '/media/lunge-poster.jpg',
   },
   {
     id: 'dumbbell-curl',
@@ -212,6 +259,11 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Peras otot bisep di titik puncak selama 1 detik penuh.',
       'Turunkan beban kembali ke posisi awal secara perlahan selama 2 detik.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Angkat beban', durationMs: 2200, breath: 'Hembus napas' },
+      { shortLabel: 'Remas puncak', durationMs: 1800, breath: 'Napas teratur' },
+      { shortLabel: 'Turun perlahan', durationMs: 2400, breath: 'Tarik napas' },
+    ],
     commonMistakes: [
       'Mengayunkan punggung bawah ke belakang untuk melempar beban (cheating momentum).',
       'Siku maju ke depan menjauhi tubuh.'
@@ -220,8 +272,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Kunci siku di samping torso agar tegangan tidak berpindah ke bahu depan.'
     ],
     animationType: 'bicep_curl',
-    videoUrl: '/media/bicep_curl.mp4',
-    posterUrl: '/media/bicep_curl-poster.jpg',
   },
   {
     id: 'running-form',
@@ -242,8 +292,14 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
     executionSteps: [
       'Langkahkan kaki dengan tumpuan tepat di bawah pusat gravitasi tubuh (midfoot strike).',
       'Pertahankan irama langkah (cadence) di kisaran 170-180 langkah per menit (SPM).',
-      'Ayunkank lengan ke depan dan ke belakang sejajar lintasan lari (bukan menyilang dada).',
+      'Ayunkan lengan ke depan dan ke belakang sejajar lintasan lari (bukan menyilang dada).',
       'Angkat lutut ke depan dan dorong ke belakang dengan tarikan tumit singkat ke arah pantat.'
+    ],
+    stepSpecs: [
+      { shortLabel: 'Tumpuan midfoot', durationMs: 2000, breath: 'Napas teratur' },
+      { shortLabel: 'Irama 170-180 SPM', durationMs: 2000, breath: 'Napas teratur' },
+      { shortLabel: 'Ayunan lengan 90°', durationMs: 2000, breath: 'Tarik napas' },
+      { shortLabel: 'Dorongan lutut', durationMs: 2000, breath: 'Hembus napas' },
     ],
     commonMistakes: [
       'Overstriding: melangkah terlalu jauh ke depan sehingga tumit mendarat kaku seperti mengerem laju.',
@@ -255,20 +311,57 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Tarik napas berirama 3 langkah tarik dan 2 langkah buang untuk mencegah stitches (sakit perut samping).'
     ],
     animationType: 'running',
-    videoUrl: '/media/running.mp4',
-    posterUrl: '/media/running-poster.jpg',
+  },
+  {
+    id: 'dynamic-warmup',
+    name: 'Pemanasan Dinamis & Mobilitas Sendi',
+    nameEn: 'Dynamic Warm-Up & Joint Mobility',
+    category: 'Senam & Fleksibilitas',
+    difficulty: 'Pemula',
+    primaryMuscles: ['shoulders', 'glutes', 'quads'],
+    secondaryMuscles: ['abs', 'calves', 'upper_back'],
+    tempo: 'Kontrol Ritmis',
+    description: 'Rangkaian pemanasan aktif untuk menaikkan suhu inti tubuh, melumasi sendi bahu-pinggul-lutut, dan menyiapkan otot sebelum latihan beban atau kardio.',
+    descriptionEn: 'Active dynamic warm-up to elevate body temperature, lubricate joints, and prepare muscles for training.',
+    setupSteps: [
+      'Berdiri tegak dengan kaki selebar pinggul di area datar yang cukup untuk mengayunkan lengan.',
+      'Rilekskan rahang dan bahu, lalu aktifkan otot perut secara ringan.',
+      'Atur napas dalam melalui hidung dan buang perlahan lewat mulut.'
+    ],
+    executionSteps: [
+      'Awali dengan jalan cepat di tempat (marching) sambil mengangkat lutut dan mengayunkan lengan untuk menaikkan suhu tubuh.',
+      'Lakukan putaran lengan lebar (arm circles) ke depan lalu ke belakang untuk melumasi sendi bahu dan skapula.',
+      'Lakukan rotasi tubuh atas (torso twist) secara halus ke kiri dan kanan untuk membuka mobilitas tulang belakang dan pinggul.',
+      'Tutup dengan squat dangkal dinamis dan regangan langkah ringan agar sendi kaki siap menerima beban utama.'
+    ],
+    stepSpecs: [
+      { shortLabel: 'Marching aktif', durationMs: 2400, breath: 'Napas teratur' },
+      { shortLabel: 'Arm circles', durationMs: 2400, breath: 'Napas teratur' },
+      { shortLabel: 'Rotasi torso', durationMs: 2200, breath: 'Hembus napas' },
+      { shortLabel: 'Squat dinamis', durationMs: 2400, breath: 'Tarik napas' },
+    ],
+    commonMistakes: [
+      'Langsung mengangkat beban berat atau berlari cepat tanpa menaikkan suhu tubuh.',
+      'Mengayunkan bahu atau pinggang secara menyentak terlalu keras.',
+      'Menahan napas ketika melakukan peregangan dinamis.'
+    ],
+    proTips: [
+      'Fokus pada rentang gerak yang nyaman dan semakin lebar perlahan tiap repetisi.',
+      'Cukup 3 hingga 5 menit hingga tubuh terasa hangat dan berkeringat tipis.'
+    ],
+    animationType: 'dynamic_warmup',
   },
   {
     id: 'aerobic-gymnastics',
-    name: 'Senam Aerobik & Mobilitas',
-    nameEn: 'Aerobic Gymnastics & Mobility',
+    name: 'Senam Aerobik Low-Impact',
+    nameEn: 'Low-Impact Aerobics',
     category: 'Senam & Fleksibilitas',
     difficulty: 'Pemula',
     primaryMuscles: ['abs', 'glutes', 'quads'],
     secondaryMuscles: ['shoulders', 'calves', 'upper_back'],
     tempo: 'Rhythm Flow',
-    description: 'Rangkaian senam fungsional dan peregangan dinamis untuk melancarkan sirkulasi darah, sendi panggul, dan fleksibilitas torso.',
-    descriptionEn: 'Functional aerobic gymnastics and dynamic mobility for blood circulation and joint range of motion.',
+    description: 'Rangkaian gerak aerobik tanpa hentakan keras untuk melatih daya tahan jantung ringan, koordinasi, dan pembakaran kalori ramah sendi.',
+    descriptionEn: 'Low-impact aerobic flow for gentle cardiovascular conditioning, coordination, and joint-friendly calorie burn.',
     setupSteps: [
       'Berdiri di area lapang dengan ruang gerak 2x2 meter.',
       'Buka kaki selebar pinggul dan lemaskan seluruh persendian.',
@@ -276,9 +369,15 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
     ],
     executionSteps: [
       'Awali dengan step touch ke kanan dan kiri sambil mengayunkan kedua lengan harmonis.',
-      'Lakukan rotasi torso dinamis untuk membuka mobilitas tulang belakang bagian toraks.',
-      'Lakukan arm circles lebar untuk melumasi kapsul sendi bahu.',
-      'Kombinasikan dengan squat peregangan ringan dan breathing cycle teratur.'
+      'Lakukan step jack tanpa melompat: buka satu kaki ke samping sambil angkat kedua tangan ke atas.',
+      'Lanjutkan high march ritmis mengangkat lutut bergantian setinggi pinggang.',
+      'Kombinasikan dengan squat peregangan ringan dan siklus napas teratur untuk pendinginan aktif.'
+    ],
+    stepSpecs: [
+      { shortLabel: 'Step-touch', durationMs: 2400, breath: 'Napas teratur' },
+      { shortLabel: 'Step jack', durationMs: 2400, breath: 'Hembus napas' },
+      { shortLabel: 'High march', durationMs: 2200, breath: 'Napas teratur' },
+      { shortLabel: 'Squat ritmis', durationMs: 2400, breath: 'Tarik napas' },
     ],
     commonMistakes: [
       'Mengunci sendi lutut kaku saat melangkah.',
@@ -287,11 +386,9 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
     ],
     proTips: [
       'Gunakan irama musik berketukan 120-130 BPM untuk menjaga tempo senam tetap konstan.',
-      'Cocok dilakukan saat transisi istirahat aktif latihan beban untuk mempercepat pemulihan laktat.'
+      'Cocok dilakukan di rumah/apartemen karena minim hentakan pada lantai dan lutut.'
     ],
     animationType: 'aerobics',
-    videoUrl: '/media/aerobics.mp4',
-    posterUrl: '/media/aerobics-poster.jpg',
   },
   {
     id: 'cycling-efficiency',
@@ -315,6 +412,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Gunakan gigi (gear) ringan dengan putaran cepat daripada gigi berat yang membebani sendi lutut.',
       'Rilekskan leher dan variasikan posisi pegangan tangan tiap 15 menit.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Dorong jam 1–5', durationMs: 2200, breath: 'Napas teratur' },
+      { shortLabel: 'Kikis & angkat', durationMs: 2200, breath: 'Napas teratur' },
+      { shortLabel: 'Cadence 85–95', durationMs: 2000, breath: 'Tarik napas' },
+      { shortLabel: 'Bahu & siku rileks', durationMs: 2000, breath: 'Hembus napas' },
+    ],
     commonMistakes: [
       'Sadel terlalu rendah sehingga lutut tertekuk tajam dan memicu nyeri tempurung lutut (patella).',
       'Menginjak pedal dengan tumit bukan bola kaki.',
@@ -325,8 +428,6 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Minum seteguk air setiap 15-20 menit bersepeda.'
     ],
     animationType: 'cycling',
-    videoUrl: '/media/cycling.mp4',
-    posterUrl: '/media/cycling-poster.jpg',
   },
   {
     id: 'freestyle-swimming',
@@ -350,6 +451,12 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Putar tubuh (body roll) 45 derajat dari panggul saat melakukan tarikan lengan.',
       'Tolehkan kepala sedikit ke samping saat tubuh berputar untuk mengambil satu napas cepat, lalu hembuskan dalam air.'
     ],
+    stepSpecs: [
+      { shortLabel: 'Jangkau depan', durationMs: 2000, breath: 'Hembus napas' },
+      { shortLabel: 'High-elbow catch', durationMs: 2200, breath: 'Hembus napas' },
+      { shortLabel: 'Body roll 45°', durationMs: 2000, breath: 'Napas teratur' },
+      { shortLabel: 'Toleh napas', durationMs: 2000, breath: 'Tarik napas' },
+    ],
     commonMistakes: [
       'Kepala mendongak ke depan yang menyebabkan panggul dan kaki langsung tenggelam.',
       'Siku melorot (dropped elbow) saat menarik air sehingga daya dorong berkurang drastis.',
@@ -360,7 +467,5 @@ export const EXERCISE_GUIDES: ExerciseGuide[] = [
       'Hembuskan napas secara kontinu dan halus di dalam air agar paru-paru siap menghirup udara baru saat menoleh.'
     ],
     animationType: 'swimming',
-    videoUrl: '/media/swimming.mp4',
-    posterUrl: '/media/swimming-poster.jpg',
   }
 ];

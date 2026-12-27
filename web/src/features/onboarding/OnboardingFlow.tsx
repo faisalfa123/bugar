@@ -6,6 +6,7 @@ import { BugarLogo } from '../../components/ui/BugarLogo';
 
 interface OnboardingFlowProps {
   initialProfile: UserProfile;
+  serverAccountCount?: number;
   onComplete: (profile: UserProfile) => void;
   onSkip: () => void;
   onOpenAuth: () => void;
@@ -13,6 +14,7 @@ interface OnboardingFlowProps {
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   initialProfile,
+  serverAccountCount = 0,
   onComplete,
   onSkip,
   onOpenAuth,
@@ -90,6 +92,24 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         {/* Step 1: Name & Intro */}
         {step === 1 && (
           <div className="mt-6 space-y-5">
+            {serverAccountCount > 0 && (
+              <div className="p-4 rounded-2xl bg-primary-soft border border-brand/40 space-y-2.5" role="status">
+                <p className="text-sm font-extrabold text-brand-on-soft">
+                  Akun & Data Ditemukan di Server
+                </p>
+                <p className="text-xs text-ink-2 leading-relaxed">
+                  Ditemukan {serverAccountCount} akun tersimpan di server lokal. Masuk untuk memulihkan riwayat makan & latihan Anda tanpa membuat akun baru.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="w-full min-h-[44px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm transition-colors"
+                >
+                  Masuk / Pulihkan Data
+                </button>
+              </div>
+            )}
+
             <div>
               <h1 className="text-2xl font-extrabold text-ink tracking-tight">
                 Atur target harian yang pas untuk tubuh Anda
@@ -121,13 +141,15 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               >
                 Lanjutkan
               </button>
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-semibold text-sm transition-colors"
-              >
-                Sudah punya akun? Masuk di sini
-              </button>
+              {serverAccountCount === 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="w-full min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 text-ink font-semibold text-sm transition-colors"
+                >
+                  Sudah punya akun? Masuk di sini
+                </button>
+              )}
             </div>
           </div>
         )}

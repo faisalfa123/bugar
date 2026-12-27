@@ -197,6 +197,12 @@ export interface ServerHealth {
   pin_protected: boolean;
 }
 
+export interface ServerAuthStatus {
+  has_accounts: boolean;
+  has_profile: boolean;
+  account_count: number;
+}
+
 export interface HddStatus {
   path: string;
   available: boolean;

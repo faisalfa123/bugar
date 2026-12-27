@@ -266,6 +266,36 @@ pub struct AuthAccountResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthSession {
+    pub token: String,
+    pub account_id: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthStatusResponse {
+    pub has_accounts: bool,
+    pub has_profile: bool,
+    pub account_count: usize,
+}
+
+/// Full server-side backup snapshot for external HDD backup/restore only.
+/// Uses `flatten` and `default` to remain backwards-compatible with legacy SyncPayload JSON files.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FullBackupSnapshot {
+    #[serde(flatten)]
+    pub sync: SyncPayload,
+    #[serde(default)]
+    pub profiles: Vec<UserProfile>,
+    #[serde(default)]
+    pub accounts: Vec<UserAccount>,
+    #[serde(default)]
+    pub auth_sessions: Vec<AuthSession>,
+    #[serde(default)]
+    pub health_connect_logs: Vec<HealthConnectRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkoutCastEvent {
     pub user_id: String,
     pub session_id: String,

@@ -124,6 +124,44 @@ class SyncService {
     }
   }
 
+  async checkAuthStatus(): Promise<import('../types').ServerAuthStatus | null> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/auth/status`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // Server unreachable
+    }
+    return null;
+  }
+
+  async pullFromServer(userId?: string): Promise<SyncPayload | null> {
+    try {
+      const query = userId && userId !== 'default-user'
+        ? `?user_id=${encodeURIComponent(userId)}`
+        : '';
+      const pullRes = await fetch(`${this.serverUrl}/api/sync${query}`, {
+        headers: this.buildHeaders({ Accept: 'application/json' }),
+      });
+
+      if (!pullRes.ok) {
+        return null;
+      }
+
+      const serverSnapshot: SyncPayload = await pullRes.json();
+      await localDB.applyServerSnapshot(serverSnapshot);
+      this.state.lastSyncTime = Date.now();
+      this.state.isOnline = true;
+      this.notify();
+      return serverSnapshot;
+    } catch {
+      return null;
+    }
+  }
+
   async syncNow(userId?: string): Promise<boolean> {
     if (this.state.isSyncing) return false;
 
@@ -133,7 +171,10 @@ class SyncService {
 
     try {
       const headers = this.buildHeaders({ 'Content-Type': 'application/json' });
-      const localPayload: SyncPayload = await localDB.getFullSyncPayload();
+      const localPayload: SyncPayload = await localDB.getFullSyncPayload(userId);
+      if (localPayload.profile && localPayload.profile.updated_at <= 0) {
+        delete localPayload.profile;
+      }
 
       const pushRes = await fetch(`${this.serverUrl}/api/sync`, {
         method: 'POST',

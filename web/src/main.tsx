@@ -7,6 +7,9 @@ import '@fontsource/figtree/700.css';
 import '@fontsource/figtree/800.css';
 import App from './App';
 import './index.css';
+import { runSafeStorageMigration } from './services/storageMigration';
+
+runSafeStorageMigration();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -102,6 +102,7 @@ After=network.target
 
 [Service]
 Type=simple
+EnvironmentFile=-${DATA_DIR}/.env
 ExecStart=${INSTALL_BIN} --port ${DEFAULT_PORT} --db ${DATA_DIR}/bugar.db --hdd-dir ${HDD_DIR}
 WorkingDirectory=${DATA_DIR}
 Restart=always

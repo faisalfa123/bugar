@@ -237,4 +237,210 @@ mod tests {
         let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
     }
+
+    #[test]
+    fn test_resolve_db_path_prefers_persistent_dir_and_migrates_legacy() {
+        use bugar::db::Database;
+        use bugar::models::{FoodLog, SyncPayload};
+        use bugar::persistence::migrate_legacy_db_if_needed;
+
+        let base = std::env::temp_dir().join(format!("bugar_legacy_mig_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let old_cwd = base.join("repo");
+        let target_dir = base.join("persistent");
+        std::fs::create_dir_all(&old_cwd).unwrap();
+        let legacy_db = old_cwd.join("bugar.db");
+        let target_db = target_dir.join("bugar.db");
+
+        {
+            let db = Database::open(&legacy_db).expect("Gagal membuat DB lama");
+            let acc = db
+                .create_account("budi", "hash_budi", "Budi")
+                .expect("Gagal membuat akun lama");
+            let now = chrono::Utc::now().timestamp_millis();
+            let payload = SyncPayload {
+                food_logs: vec![FoodLog {
+                    id: "food-leg-1".to_string(),
+                    user_id: acc.id,
+                    date: "2026-12-27".to_string(),
+                    meal_type: "breakfast".to_string(),
+                    food_name: "Nasi Uduk".to_string(),
+                    serving_count: 1.0,
+                    serving_unit: "porsi".to_string(),
+                    calories: 320.0,
+                    protein_g: 10.0,
+                    carbs_g: 42.0,
+                    fat_g: 12.0,
+                    updated_at: now,
+                }],
+                ..Default::default()
+            };
+            let mut db_mut = db;
+            db_mut.apply_sync_payload(&payload).expect("Gagal simpan log lama");
+        }
+
+        let migrated = migrate_legacy_db_if_needed(&target_db, &old_cwd);
+        assert!(migrated, "Migrasi salinan harus berjalan ketika target belum ada");
+        assert!(legacy_db.exists(), "File legacy ./bugar.db asli tidak boleh dihapus");
+        assert!(target_db.exists(), "File database persisten baru harus terbuat");
+
+        {
+            let db_after = Database::open(&target_db).expect("Gagal buka DB persisten");
+            let acc = db_after
+                .find_account_by_username("budi")
+                .expect("Query akun gagal")
+                .expect("Akun lama harus ikut termigrasi");
+            assert_eq!(acc.display_name, "Budi");
+            let snap = db_after.get_user_snapshot(&acc.id).expect("Snapshot gagal");
+            assert_eq!(snap.food_logs.len(), 1);
+            assert_eq!(snap.food_logs[0].food_name, "Nasi Uduk");
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_pre_migration_backup_created_on_legacy_schema() {
+        use bugar::db::Database;
+        use rusqlite::Connection;
+
+        let dir = std::env::temp_dir().join(format!("bugar_bak_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("bugar.db");
+
+        {
+            let conn = Connection::open(&db_path).expect("Gagal membuat DB versi 0");
+            conn.execute_batch(
+                "CREATE TABLE daily_habit_logs (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    date TEXT NOT NULL,
+                    water_ml REAL NOT NULL,
+                    sleep_minutes INTEGER NOT NULL,
+                    sleep_quality INTEGER NOT NULL,
+                    steps INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO daily_habit_logs VALUES ('h1', 'u1', '2026-12-20', 1800, 420, 4, 6500, 1000);",
+            )
+            .expect("Gagal seed DB lama");
+        }
+
+        let db = Database::open(&db_path).expect("Gagal migrasi DB");
+        let snap = db.get_full_snapshot().expect("Gagal baca snapshot");
+        assert_eq!(snap.daily_habit_logs.len(), 1);
+        assert_eq!(snap.daily_habit_logs[0].steps, 6500);
+        assert!(!snap.daily_habit_logs[0].is_rest_day);
+
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("bugar.db.bak-"))
+            .collect();
+        assert!(!backups.is_empty(), "Backup otomatis .bak-* harus dibuat sebelum migrasi schema");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_hdd_full_backup_recovers_accounts_and_sessions() {
+        use bugar::db::Database;
+        use bugar::hdd::HddManager;
+        use bugar::models::{FoodLog, SyncPayload, UserProfile};
+
+        let base = std::env::temp_dir().join(format!("bugar_hdd_rec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src_db_path = base.join("src.db");
+        let new_db_path = base.join("fresh.db");
+        let hdd_dir = base.join("hdd");
+        std::fs::create_dir_all(&base).unwrap();
+
+        let hdd = HddManager::new(hdd_dir.to_str().unwrap());
+        let saved_token: String;
+        let saved_user_id: String;
+
+        {
+            let mut db = Database::open(&src_db_path).expect("Gagal buka src DB");
+            let acc = db
+                .create_account("sari", "hash_sari", "Sari")
+                .expect("Gagal buat akun");
+            saved_user_id = acc.id.clone();
+            saved_token = db.create_session(&acc.id).expect("Gagal buat sesi");
+            let now = chrono::Utc::now().timestamp_millis();
+            let mut profile = UserProfile::default();
+            profile.id = acc.id.clone();
+            profile.name = "Sari".to_string();
+            profile.updated_at = now;
+            let payload = SyncPayload {
+                profile: Some(profile),
+                food_logs: vec![FoodLog {
+                    id: "f-sari-1".to_string(),
+                    user_id: acc.id,
+                    date: "2026-12-27".to_string(),
+                    meal_type: "lunch".to_string(),
+                    food_name: "Soto Ayam".to_string(),
+                    serving_count: 1.0,
+                    serving_unit: "mangkok".to_string(),
+                    calories: 310.0,
+                    protein_g: 22.0,
+                    carbs_g: 28.0,
+                    fat_g: 11.0,
+                    updated_at: now,
+                }],
+                ..Default::default()
+            };
+            db.apply_sync_payload(&payload).expect("Gagal simpan payload");
+            let full = db.get_full_backup_snapshot().expect("Gagal ambil full backup");
+            hdd.write_full_backup(&full).expect("Gagal tulis HDD backup");
+        }
+
+        // Open brand-new empty DB and verify full recovery including account + active session
+        {
+            let mut fresh_db = Database::open(&new_db_path).expect("Gagal buka fresh DB");
+            assert!(fresh_db.is_empty().unwrap(), "DB baru harus kosong");
+            let recovered = hdd.try_recover_empty_db(&mut fresh_db);
+            assert!(recovered, "Disaster recovery harus berhasil memulihkan DB kosong");
+
+            let session_acc = fresh_db
+                .verify_session(&saved_token)
+                .expect("Query sesi gagal")
+                .expect("Token sesi lama harus tetap valid pasca pemulihan");
+            assert_eq!(session_acc.id, saved_user_id);
+            assert_eq!(session_acc.password_hash, "hash_sari");
+
+            let snap = fresh_db.get_user_snapshot(&saved_user_id).expect("Snapshot gagal");
+            assert_eq!(snap.profile.unwrap().name, "Sari");
+            assert_eq!(snap.food_logs.len(), 1);
+            assert_eq!(snap.food_logs[0].food_name, "Soto Ayam");
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_session_secret_env_persists_across_restarts() {
+        use bugar::persistence::ensure_session_secret;
+
+        let dir = std::env::temp_dir().join(format!("bugar_env_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let prev = std::env::var("BUGAR_SESSION_SECRET").ok();
+        std::env::remove_var("BUGAR_SESSION_SECRET");
+
+        let first = ensure_session_secret(&dir);
+        assert_eq!(first.len(), 64, "Secret harus berupa hex SHA-256 64 karakter");
+
+        // Simulate restart with cleared process env var -> must reload exact same secret from .env
+        std::env::remove_var("BUGAR_SESSION_SECRET");
+        let second = ensure_session_secret(&dir);
+        assert_eq!(first, second, "Secret sesi harus stabil lintas restart");
+
+        match prev {
+            Some(v) => std::env::set_var("BUGAR_SESSION_SECRET", v),
+            None => std::env::remove_var("BUGAR_SESSION_SECRET"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

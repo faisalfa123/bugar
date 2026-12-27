@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use crate::db::Database;
-use crate::models::{SyncPayload, UserProfile};
+use crate::models::{FullBackupSnapshot, SyncPayload, UserProfile};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HddStatus {
@@ -92,8 +92,19 @@ impl HddManager {
         }
     }
 
-    /// Save human-readable config.json, backup_latest.json, and data_overview.txt
+    /// Save human-readable config.json, backup_latest.json, and data_overview.txt (legacy SyncPayload wrapper)
+    #[allow(dead_code)]
     pub fn write_backup(&self, payload: &SyncPayload) -> std::io::Result<()> {
+        let snapshot = FullBackupSnapshot {
+            sync: payload.clone(),
+            profiles: payload.profile.clone().into_iter().collect(),
+            ..Default::default()
+        };
+        self.write_full_backup(&snapshot)
+    }
+
+    /// Save complete server-side backup snapshot (including accounts, sessions, all profiles, and health logs)
+    pub fn write_full_backup(&self, backup: &FullBackupSnapshot) -> std::io::Result<()> {
         if !self.base_path.exists() {
             fs::create_dir_all(&self.base_path)?;
         }
@@ -103,8 +114,11 @@ impl HddManager {
             let _ = fs::create_dir_all(&exports_dir);
         }
 
+        let payload = &backup.sync;
+        let primary_profile = payload.profile.as_ref().or_else(|| backup.profiles.first());
+
         // 1. Write Human-Readable Config / Profile
-        if let Some(ref prof) = payload.profile {
+        if let Some(prof) = primary_profile {
             let config_path = self.base_path.join("config.json");
             let json_str = serde_json::to_string_pretty(prof)
                 .unwrap_or_else(|_| "{}".to_string());
@@ -113,7 +127,7 @@ impl HddManager {
 
         // 2. Write Full Snapshot Backup (backup_latest.json)
         let backup_path = self.base_path.join("backup_latest.json");
-        let full_json = serde_json::to_string_pretty(payload)
+        let full_json = serde_json::to_string_pretty(backup)
             .unwrap_or_else(|_| "{}".to_string());
         fs::write(&backup_path, &full_json)?;
 
@@ -124,11 +138,11 @@ impl HddManager {
 
         // 4. Write Human-Readable Plain Text Overview (data_overview.txt)
         let overview_path = self.base_path.join("data_overview.txt");
-        let prof_name = payload.profile.as_ref().map(|p| p.name.as_str()).unwrap_or("Pengguna");
-        let target_cals = payload.profile.as_ref().map(|p| p.target_calories).unwrap_or(2000.0);
-        let target_prot = payload.profile.as_ref().map(|p| p.target_protein_g).unwrap_or(130.0);
-        let target_water = payload.profile.as_ref().map(|p| p.target_water_ml).unwrap_or(2500.0);
-        let goal = payload.profile.as_ref().map(|p| p.goal.as_str()).unwrap_or("fat_loss");
+        let prof_name = primary_profile.map(|p| p.name.as_str()).unwrap_or("Pengguna");
+        let target_cals = primary_profile.map(|p| p.target_calories).unwrap_or(2000.0);
+        let target_prot = primary_profile.map(|p| p.target_protein_g).unwrap_or(130.0);
+        let target_water = primary_profile.map(|p| p.target_water_ml).unwrap_or(2500.0);
+        let goal = primary_profile.map(|p| p.goal.as_str()).unwrap_or("fat_loss");
 
         let now_str = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
 
@@ -141,6 +155,8 @@ Waktu Simpan  : {}
 
 [PROFIL & PENGATURAN PRIBADI]
 Nama Pengguna : {}
+Total Akun    : {} akun
+Total Profil  : {} profil
 Target Kalori : {} kcal / hari
 Target Protein: {} gram / hari
 Target Air    : {} ml / hari
@@ -153,6 +169,7 @@ Total Log Kardio       : {} aktivitas
 Total Sesi Fat Burner  : {} sesi
 Total Catatan Metrik   : {} catatan
 Total Rekam Kebiasaan  : {} hari
+Total Log Health Sync  : {} entri
 
 [BERKAS DALAM DIREKTORI INI]
 1. 'config.json'        -> Pengaturan profil dan target kebugaran (bisa diedit)
@@ -162,13 +179,15 @@ Total Rekam Kebiasaan  : {} hari
 
 [PANDUAN PEMULIHAN (DISASTER RECOVERY)]
 Jika sistem ODROID-C2 mengalami kerusakan, instal ulang service BUGAR,
-dan sistem akan secara otomatis memulihkan seluruh data dari 'backup_latest.json'.
+dan sistem akan secara otomatis memulihkan seluruh akun & data dari 'backup_latest.json'.
 Anda juga dapat mengimpor file ini secara manual dari Web UI (Pengaturan -> Impor File).
 ================================================================================
 ",
             self.base_path.display(),
             now_str,
             prof_name,
+            backup.accounts.len(),
+            backup.profiles.len().max(if primary_profile.is_some() { 1 } else { 0 }),
             target_cals as i64,
             target_prot as i64,
             target_water as i64,
@@ -178,28 +197,26 @@ Anda juga dapat mengimpor file ini secara manual dari Web UI (Pengaturan -> Impo
             payload.cardio_logs.len(),
             payload.fat_burner_logs.len(),
             payload.body_metric_logs.len(),
-            payload.daily_habit_logs.len()
+            payload.daily_habit_logs.len(),
+            backup.health_connect_logs.len()
         );
 
         let _ = fs::write(overview_path, overview_text);
         Ok(())
     }
 
-    /// Try to auto-recover data into SQLite if the SQLite database is empty
+    /// Try to auto-recover data into SQLite if the SQLite database is completely empty
     pub fn try_recover_empty_db(&self, db: &mut Database) -> bool {
-        // Check if database has any profile
-        if let Ok(snapshot) = db.get_full_snapshot() {
-            if snapshot.profile.is_some() || !snapshot.food_logs.is_empty() {
-                return false; // Database already has data, no recovery needed
-            }
+        if !db.is_empty().unwrap_or(false) {
+            return false; // Database already has data, no recovery needed
         }
 
         let latest_backup = self.base_path.join("backup_latest.json");
         if latest_backup.exists() {
             if let Ok(content) = fs::read_to_string(&latest_backup) {
-                if let Ok(payload) = serde_json::from_str::<SyncPayload>(&content) {
-                    println!("🔄 Memulihkan data dari backup eksternal: {}", latest_backup.display());
-                    if let Ok(count) = db.apply_sync_payload(&payload) {
+                if let Ok(backup) = serde_json::from_str::<FullBackupSnapshot>(&content) {
+                    println!("🔄 Memulihkan data & akun dari backup eksternal: {}", latest_backup.display());
+                    if let Ok(count) = db.restore_full_backup_snapshot(&backup) {
                         println!("✅ Sukses memulihkan {} entitas dari {}", count, latest_backup.display());
                         return true;
                     }

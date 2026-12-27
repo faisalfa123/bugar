@@ -111,8 +111,14 @@ class BugarIndexedDB {
   }
 
   // Profile methods
-  async getProfile(): Promise<UserProfile | null> {
+  async getProfile(userId?: string): Promise<UserProfile | null> {
     const list = await this.getAll<UserProfile>('user_profiles');
+    if (userId) {
+      const matched = list.find((p) => p.id === userId);
+      if (matched) return matched;
+      // When authenticated as a specific account, avoid returning another user's profile
+      if (userId !== 'default-user') return null;
+    }
     return list[0] || null;
   }
 
@@ -237,10 +243,10 @@ class BugarIndexedDB {
   }
 
   // Export full snapshot for sync
-  async getFullSyncPayload(): Promise<SyncPayload> {
+  async getFullSyncPayload(userId?: string): Promise<SyncPayload> {
     const [profile, food_logs, workout_logs, cardio_logs, fat_burner_logs, body_metric_logs, daily_habit_logs] =
       await Promise.all([
-        this.getProfile(),
+        this.getProfile(userId),
         this.getAll<FoodLog>('food_logs'),
         this.getAll<WorkoutLog>('workout_logs'),
         this.getAll<CardioLog>('cardio_logs'),
@@ -249,8 +255,10 @@ class BugarIndexedDB {
         this.getAll<DailyHabitLog>('daily_habit_logs'),
       ]);
 
+    const validProfile = profile && profile.updated_at > 0 ? profile : undefined;
+
     return {
-      profile: profile || undefined,
+      profile: validProfile,
       food_logs,
       workout_logs,
       cardio_logs,
@@ -264,8 +272,9 @@ class BugarIndexedDB {
   // Apply server snapshot to local IndexedDB with Last-Write-Wins (LWW)
   async applyServerSnapshot(snapshot: SyncPayload): Promise<void> {
     if (snapshot.profile) {
-      const local = await this.getProfile();
-      if (!local || snapshot.profile.updated_at > local.updated_at) {
+      const allProfiles = await this.getAll<UserProfile>('user_profiles');
+      const local = allProfiles.find((p) => p.id === snapshot.profile!.id);
+      if (!local || local.updated_at === 0 || snapshot.profile.updated_at > local.updated_at) {
         await this.saveProfile(snapshot.profile);
       }
     }

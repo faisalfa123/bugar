@@ -22,11 +22,21 @@ pub struct AppState {
     pub hdd: HddManager,
     pub start_time: Instant,
     pub pin_hash: Option<String>,
+    pub session_secret: String,
     pub latest_cast: Arc<Mutex<Option<WorkoutCastEvent>>>,
 }
 
 impl AppState {
+    #[allow(dead_code)]
     pub fn new(db: Database, hdd_path: &str) -> Self {
+        let fallback_secret = std::env::var("BUGAR_SESSION_SECRET")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_default();
+        Self::new_with_secret(db, hdd_path, fallback_secret)
+    }
+
+    pub fn new_with_secret(db: Database, hdd_path: &str, session_secret: String) -> Self {
         let pin_hash = std::env::var("BUGAR_PIN")
             .ok()
             .filter(|p| !p.trim().is_empty())
@@ -41,7 +51,14 @@ impl AppState {
             hdd: HddManager::new(hdd_path),
             start_time: Instant::now(),
             pin_hash,
+            session_secret,
             latest_cast: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn mirror_full_backup(&self, db: &Database) {
+        if let Ok(full_backup) = db.get_full_backup_snapshot() {
+            let _ = self.hdd.write_full_backup(&full_backup);
         }
     }
 
@@ -82,6 +99,23 @@ pub async fn health_handler(State(state): State<AppState>) -> Json<ServerHealth>
         memory_rss_kb: rss_kb,
         memory_vms_kb: vms_kb,
         pin_protected: state.pin_hash.is_some(),
+    })
+}
+
+/// GET /api/auth/status
+pub async fn auth_status_handler(State(state): State<AppState>) -> Json<AuthStatusResponse> {
+    let (account_count, profile_count) = match state.db.lock() {
+        Ok(db) => (
+            db.count_accounts().unwrap_or(0),
+            db.count_profiles().unwrap_or(0),
+        ),
+        Err(_) => (0, 0),
+    };
+
+    Json(AuthStatusResponse {
+        has_accounts: account_count > 0,
+        has_profile: profile_count > 0,
+        account_count,
     })
 }
 
@@ -210,6 +244,7 @@ pub async fn auth_register_handler(
             let _ = db.apply_sync_payload(&sync_payload);
 
             let token = db.create_session(&account.id).unwrap_or_else(|_| format!("tok-{}", uuid::Uuid::new_v4()));
+            state.mirror_full_backup(&db);
 
             (
                 StatusCode::CREATED,
@@ -296,6 +331,7 @@ pub async fn auth_login_handler(
     }
 
     let token = db.create_session(&account.id).unwrap_or_else(|_| format!("tok-{}", uuid::Uuid::new_v4()));
+    state.mirror_full_backup(&db);
 
     (
         StatusCode::OK,
@@ -385,6 +421,7 @@ pub async fn auth_logout_handler(
         let token = auth_val.trim_start_matches("Bearer ").trim();
         if let Ok(db) = state.db.lock() {
             let _ = db.delete_session(token);
+            state.mirror_full_backup(&db);
         }
     }
 
@@ -437,9 +474,7 @@ pub async fn health_connect_sync_handler(
 
     match db.save_health_connect_log(&payload) {
         Ok(_) => {
-            if let Ok(full_snap) = db.get_full_snapshot() {
-                let _ = state.hdd.write_backup(&full_snap);
-            }
+            state.mirror_full_backup(&db);
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
@@ -472,9 +507,7 @@ pub async fn health_connect_batch_handler(
 
     match db.save_health_connect_batch(&batch.records) {
         Ok(imported_count) => {
-            if let Ok(full_snap) = db.get_full_snapshot() {
-                let _ = state.hdd.write_backup(&full_snap);
-            }
+            state.mirror_full_backup(&db);
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
@@ -610,9 +643,7 @@ pub async fn sync_post_handler(
     match db.apply_sync_payload(&payload) {
         Ok(count) => {
             // Mirror to external HDD (/mnt/hdd1/bugar) if accessible
-            if let Ok(full_snap) = db.get_full_snapshot() {
-                let _ = state.hdd.write_backup(&full_snap);
-            }
+            state.mirror_full_backup(&db);
 
             Ok(Json(SyncResponse {
                 success: true,
@@ -647,9 +678,7 @@ pub async fn delete_food_log_handler(
 
     match db.delete_food_log(&id) {
         Ok(deleted) => {
-            if let Ok(full_snap) = db.get_full_snapshot() {
-                let _ = state.hdd.write_backup(&full_snap);
-            }
+            state.mirror_full_backup(&db);
             Ok(Json(serde_json::json!({
                 "success": true,
                 "deleted": deleted
@@ -693,8 +722,8 @@ pub async fn backup_export_handler(
         )
     })?;
 
-    // Also mirror to HDD
-    let _ = state.hdd.write_backup(&snapshot);
+    // Also mirror full server-side snapshot (incl. accounts/sessions) to HDD
+    state.mirror_full_backup(&db);
 
     let json_bytes = serde_json::to_vec_pretty(&snapshot).map_err(|_| {
         (
@@ -752,9 +781,7 @@ pub async fn backup_import_handler(
     match res {
         Ok(count) => {
             // Write to HDD backup directory immediately
-            if let Ok(full_snap) = db.get_full_snapshot() {
-                let _ = state.hdd.write_backup(&full_snap);
-            }
+            state.mirror_full_backup(&db);
 
             let mode_str = if req.replace_all { "timpa bersih" } else { "gabungkan" };
             Ok(Json(SyncResponse {
@@ -793,14 +820,14 @@ pub async fn hdd_backup_now_handler(
         )
     })?;
 
-    let snapshot = db.get_full_snapshot().map_err(|_| {
+    let full_backup = db.get_full_backup_snapshot().map_err(|_| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Gagal membaca snapshot database",
         )
     })?;
 
-    state.hdd.write_backup(&snapshot).map_err(|e| {
+    state.hdd.write_full_backup(&full_backup).map_err(|e| {
         eprintln!("Error writing backup to HDD: {:?}", e);
         (StatusCode::INTERNAL_SERVER_ERROR, "Gagal menulis backup ke /mnt/hdd1/bugar")
     })?;

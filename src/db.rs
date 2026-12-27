@@ -1,6 +1,8 @@
-use rusqlite::{params, Connection, Result};
-use std::path::Path;
+use rusqlite::{params, Connection, Result, Transaction};
+use std::path::{Path, PathBuf};
 use crate::models::*;
+
+const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 pub struct Database {
     conn: Connection,
@@ -14,6 +16,11 @@ impl Database {
                 let _ = std::fs::create_dir_all(parent);
             }
         }
+        let existing_non_empty = p.exists()
+            && std::fs::metadata(p)
+                .map(|m| m.is_file() && m.len() > 0)
+                .unwrap_or(false);
+
         let conn = Connection::open(p)?;
 
         // ODROID-C2 & Flash Storage Optimizations (RAM 2GB, eMMC/MicroSD protection)
@@ -26,9 +33,67 @@ impl Database {
              PRAGMA foreign_keys = ON;"
         )?;
 
+        let current_version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap_or(0);
+
+        if existing_non_empty && current_version < CURRENT_SCHEMA_VERSION {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            if let Some(bak_path) = Self::backup_database_file(p) {
+                println!(
+                    "🛟 Backup otomatis sebelum migrasi schema (v{} -> v{}): {}",
+                    current_version,
+                    CURRENT_SCHEMA_VERSION,
+                    bak_path.display()
+                );
+            }
+        }
+
         let db = Database { conn };
         db.init_schema()?;
+        let _ = db
+            .conn
+            .execute_batch(&format!("PRAGMA user_version = {};", CURRENT_SCHEMA_VERSION));
         Ok(db)
+    }
+
+    fn backup_database_file(path: &Path) -> Option<PathBuf> {
+        let file_name = path.file_name()?.to_string_lossy();
+        let parent = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+
+        let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+        let backup_name = format!("{}.bak-{}", file_name, ts);
+        let backup_path = parent.join(&backup_name);
+        if std::fs::copy(path, &backup_path).is_err() {
+            return None;
+        }
+
+        // Retain at most the 5 most recent backups for this database file
+        let prefix = format!("{}.bak-", file_name);
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            let mut backups: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|bp| {
+                    bp.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with(&prefix))
+                        .unwrap_or(false)
+                })
+                .collect();
+            backups.sort();
+            if backups.len() > 5 {
+                let to_remove = backups.len() - 5;
+                for old in backups.into_iter().take(to_remove) {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+        }
+
+        Some(backup_path)
     }
 
     fn init_schema(&self) -> Result<()> {
@@ -192,6 +257,12 @@ impl Database {
     /// Transactional batch Last-Write-Wins (LWW) sync
     pub fn apply_sync_payload(&mut self, payload: &SyncPayload) -> Result<usize> {
         let tx = self.conn.transaction()?;
+        let count = Self::apply_sync_payload_tx(&tx, payload)?;
+        tx.commit()?;
+        Ok(count)
+    }
+
+    fn apply_sync_payload_tx(tx: &Transaction<'_>, payload: &SyncPayload) -> Result<usize> {
         let mut count = 0;
 
         if let Some(ref p) = payload.profile {
@@ -339,11 +410,11 @@ impl Database {
             }
         }
 
-        tx.commit()?;
         Ok(count)
     }
 
-    /// Clean overwrite all tables with provided snapshot
+    /// Clean overwrite user fitness tables atomically within a single transaction.
+    /// Never deletes `accounts` or `auth_sessions`.
     pub fn replace_full_snapshot(&mut self, payload: &SyncPayload) -> Result<usize> {
         let tx = self.conn.transaction()?;
         tx.execute_batch(
@@ -355,9 +426,9 @@ impl Database {
              DELETE FROM body_metric_logs;
              DELETE FROM daily_habit_logs;"
         )?;
+        let count = Self::apply_sync_payload_tx(&tx, payload)?;
         tx.commit()?;
-
-        self.apply_sync_payload(payload)
+        Ok(count)
     }
 
     /// Retrieve complete snapshot of user data
@@ -941,6 +1012,193 @@ impl Database {
         }
 
         Ok(payload)
+    }
+
+    /// Count existing user profiles
+    pub fn count_profiles(&self) -> Result<usize> {
+        let count: i64 = self.conn.query_row("SELECT COUNT(*) FROM user_profiles", [], |r| r.get(0))?;
+        Ok(count as usize)
+    }
+
+    /// Returns true only when no accounts, profiles, or user activity logs exist yet.
+    pub fn is_empty(&self) -> Result<bool> {
+        let tables = [
+            "accounts",
+            "user_profiles",
+            "food_logs",
+            "workout_logs",
+            "cardio_logs",
+            "fat_burner_logs",
+            "body_metric_logs",
+            "daily_habit_logs",
+        ];
+        for table in tables {
+            let count: i64 = self
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0))?;
+            if count > 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Complete server-side snapshot for external HDD backup only (includes accounts, active sessions, all profiles, and health logs).
+    pub fn get_full_backup_snapshot(&self) -> Result<FullBackupSnapshot> {
+        let sync = self.get_full_snapshot()?;
+        let mut profiles = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, name, age, gender, height_cm, weight_kg, activity_level, goal, target_calories, target_protein_g, target_carbs_g, target_fat_g, target_water_ml, updated_at FROM user_profiles"
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(UserProfile {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    age: row.get(2)?,
+                    gender: row.get(3)?,
+                    height_cm: row.get(4)?,
+                    weight_kg: row.get(5)?,
+                    activity_level: row.get(6)?,
+                    goal: row.get(7)?,
+                    target_calories: row.get(8)?,
+                    target_protein_g: row.get(9)?,
+                    target_carbs_g: row.get(10)?,
+                    target_fat_g: row.get(11)?,
+                    target_water_ml: row.get(12)?,
+                    updated_at: row.get(13)?,
+                })
+            })?;
+            for item in rows {
+                profiles.push(item?);
+            }
+        }
+
+        let mut accounts = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, username, password_hash, display_name, created_at FROM accounts ORDER BY created_at ASC"
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(UserAccount {
+                    id: row.get(0)?,
+                    username: row.get(1)?,
+                    password_hash: row.get(2)?,
+                    display_name: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?;
+            for item in rows {
+                accounts.push(item?);
+            }
+        }
+
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut auth_sessions = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT token, account_id, expires_at FROM auth_sessions WHERE expires_at > ?1"
+            )?;
+            let rows = stmt.query_map(params![now], |row| {
+                Ok(AuthSession {
+                    token: row.get(0)?,
+                    account_id: row.get(1)?,
+                    expires_at: row.get(2)?,
+                })
+            })?;
+            for item in rows {
+                auth_sessions.push(item?);
+            }
+        }
+
+        let health_connect_logs = self.get_health_connect_logs(None, 500)?;
+
+        Ok(FullBackupSnapshot {
+            sync,
+            profiles,
+            accounts,
+            auth_sessions,
+            health_connect_logs,
+        })
+    }
+
+    /// Safely restores a full backup snapshot in a single atomic transaction without overwriting existing accounts or newer logs.
+    pub fn restore_full_backup_snapshot(&mut self, backup: &FullBackupSnapshot) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut count = 0;
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO user_profiles (id, name, age, gender, height_cm, weight_kg, activity_level, goal, target_calories, target_protein_g, target_carbs_g, target_fat_g, target_water_ml, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name, age = excluded.age, gender = excluded.gender,
+                    height_cm = excluded.height_cm, weight_kg = excluded.weight_kg,
+                    activity_level = excluded.activity_level, goal = excluded.goal,
+                    target_calories = excluded.target_calories, target_protein_g = excluded.target_protein_g,
+                    target_carbs_g = excluded.target_carbs_g, target_fat_g = excluded.target_fat_g,
+                    target_water_ml = excluded.target_water_ml, updated_at = excluded.updated_at
+                 WHERE excluded.updated_at > user_profiles.updated_at;"
+            )?;
+            for p in &backup.profiles {
+                stmt.execute(params![
+                    p.id, p.name, p.age, p.gender, p.height_cm, p.weight_kg,
+                    p.activity_level, p.goal, p.target_calories, p.target_protein_g,
+                    p.target_carbs_g, p.target_fat_g, p.target_water_ml, p.updated_at
+                ])?;
+                count += 1;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO accounts (id, username, password_hash, display_name, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)"
+            )?;
+            for acc in &backup.accounts {
+                stmt.execute(params![
+                    acc.id, acc.username, acc.password_hash, acc.display_name, acc.created_at
+                ])?;
+                count += 1;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO auth_sessions (token, account_id, expires_at)
+                 VALUES (?1, ?2, ?3)"
+            )?;
+            for s in &backup.auth_sessions {
+                stmt.execute(params![s.token, s.account_id, s.expires_at])?;
+                count += 1;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO health_connect_logs (id, user_id, source, date, steps, active_calories, heart_rate_avg, sleep_minutes, distance_km, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(id) DO UPDATE SET
+                    steps = COALESCE(excluded.steps, health_connect_logs.steps),
+                    active_calories = COALESCE(excluded.active_calories, health_connect_logs.active_calories),
+                    heart_rate_avg = COALESCE(excluded.heart_rate_avg, health_connect_logs.heart_rate_avg),
+                    sleep_minutes = COALESCE(excluded.sleep_minutes, health_connect_logs.sleep_minutes),
+                    distance_km = COALESCE(excluded.distance_km, health_connect_logs.distance_km),
+                    updated_at = excluded.updated_at
+                 WHERE excluded.updated_at >= health_connect_logs.updated_at;"
+            )?;
+            for h in &backup.health_connect_logs {
+                stmt.execute(params![
+                    h.id, h.user_id, h.source, h.date, h.steps, h.active_calories,
+                    h.heart_rate_avg, h.sleep_minutes, h.distance_km, h.updated_at
+                ])?;
+                count += 1;
+            }
+        }
+
+        count += Self::apply_sync_payload_tx(&tx, &backup.sync)?;
+        tx.commit()?;
+        Ok(count)
     }
 
     /// Delete a food log entry by ID

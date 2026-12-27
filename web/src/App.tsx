@@ -67,6 +67,7 @@ const BugarAppContent: React.FC = () => {
       <>
         <OnboardingFlow
           initialProfile={data.profile}
+          serverAccountCount={data.serverStatus?.account_count ?? 0}
           onComplete={(prof) => data.completeOnboarding(prof)}
           onSkip={() => data.completeOnboarding()}
           onOpenAuth={() => setShowAuthModal(true)}

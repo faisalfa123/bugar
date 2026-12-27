@@ -3,6 +3,7 @@ mod db;
 mod hdd;
 mod mastermind;
 mod models;
+mod persistence;
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
@@ -13,6 +14,7 @@ use axum::{
 use clap::Parser;
 use rust_embed::RustEmbed;
 use std::net::SocketAddr;
+use std::path::Path;
 use tower_http::cors::CorsLayer;
 
 use crate::api::AppState;
@@ -48,46 +50,12 @@ pub struct Args {
     pub hdd_dir: String,
 }
 
-fn resolve_db_path(configured_path: &str, hdd_dir: &str) -> std::path::PathBuf {
-    let p = std::path::Path::new(configured_path);
-    // If an explicit absolute path is provided, use it directly
-    if p.is_absolute() {
-        return p.to_path_buf();
-    }
-
-    // 1. Check systemd $STATE_DIRECTORY (set automatically by systemd StateDirectory=mastermind/bugar)
-    if let Ok(state_dir) = std::env::var("STATE_DIRECTORY") {
-        if !state_dir.is_empty() {
-            return std::path::Path::new(&state_dir).join("bugar.db");
-        }
-    }
-
-    // 2. Check /var/lib/mastermind/bugar
-    let mm_state = std::path::Path::new("/var/lib/mastermind/bugar");
-    if mm_state.exists() {
-        return mm_state.join("bugar.db");
-    }
-
-    // 3. Test if current directory is writable
-    let test_file = std::path::Path::new(".write_test_probe");
-    if let Ok(f) = std::fs::OpenOptions::new().write(true).create(true).open(test_file) {
-        drop(f);
-        let _ = std::fs::remove_file(test_file);
-        return p.to_path_buf();
-    }
-
-    // 4. Check if external HDD dir exists
-    let hdd_path = std::path::Path::new(hdd_dir);
-    if hdd_path.exists() {
-        return hdd_path.join("bugar.db");
-    }
-
-    // 5. Fallback to /tmp
-    std::path::PathBuf::from("/tmp/bugar.db")
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Load local .env first without overriding explicit process environment variables
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    persistence::load_env_file(&cwd.join(".env"));
+
     // Normalize arguments: Mastermind passes single-dash flags like "-port 1200" or "-db /path"
     // We rewrite them to double-dash standard flags "--port 1200" before Clap parses them.
     let raw_args: Vec<String> = std::env::args().collect();
@@ -111,14 +79,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
 
     let args = Args::parse_from(normalized_args);
-    let db_path = resolve_db_path(&args.db, &args.hdd_dir);
+    let db_path = persistence::resolve_db_path(&args.db, &args.hdd_dir);
+    let data_dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    // Load persistent data dir .env as well (e.g. ~/.local/share/bugar/.env or /var/lib/bugar/.env)
+    persistence::load_env_file(&data_dir.join(".env"));
+
+    // One-time safe copy migration from legacy ./bugar.db (original file is never deleted)
+    persistence::migrate_legacy_db_if_needed(&db_path, &cwd);
+
+    let session_secret = persistence::ensure_session_secret(data_dir);
 
     println!("==========================================================");
     println!("  🏋️ BUGAR Edge Server v{}", env!("CARGO_PKG_VERSION"));
     println!("  Arsitektur : {}", std::env::consts::ARCH);
-    println!("  Port Server: {}", args.port);
+    println!("  Port Server: {} (HTTP lokal)", args.port);
     println!("  Database   : {}", db_path.display());
     println!("  Backup HDD : {}", args.hdd_dir);
+    println!("  Secret .env: {} ({} karakter)", data_dir.join(".env").display(), session_secret.len());
     println!("==========================================================");
 
     // Initialize Database
@@ -126,13 +107,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("Gagal menginisialisasi SQLite database: {:?}", e))?;
     println!("✅ SQLite database siap (WAL Mode, synchronous NORMAL).");
 
-    // Disaster Recovery Check: If database is empty, check /mnt/hdd1/bugar/backup_latest.json
+    // Disaster Recovery Check: If database is completely empty, check backup_latest.json
     let hdd_manager = HddManager::new(&args.hdd_dir);
     if hdd_manager.try_recover_empty_db(&mut database) {
-        println!("🎉 Database berhasil dipulihkan dari cadangan HDD: {}", args.hdd_dir);
+        println!("🎉 Database & akun berhasil dipulihkan dari cadangan HDD: {}", args.hdd_dir);
     }
 
-    let state = AppState::new(database, &args.hdd_dir);
+    let state = AppState::new_with_secret(database, &args.hdd_dir, session_secret);
     if state.pin_hash.is_some() {
         println!("🔒 Proteksi PIN aktif (BUGAR_PIN terdeteksi).");
     } else {
@@ -143,6 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         // Core API Endpoints
         .route("/api/health", get(api::health_handler))
+        .route("/api/auth/status", get(api::auth_status_handler))
         .route("/api/auth/verify", post(api::auth_verify_handler))
         .route("/api/auth/register", post(api::auth_register_handler))
         .route("/api/auth/login", post(api::auth_login_handler))
