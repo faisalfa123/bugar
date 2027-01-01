@@ -20,6 +20,7 @@ import { syncService, SyncState } from '../../services/syncService';
 import { localDB } from '../../services/db';
 import { useAuth } from '../../services/authContext';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { BridgeTokensCard } from './BridgeTokensCard';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -548,6 +549,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
       </section>
+
+      <BridgeTokensCard />
 
       {/* Logout Confirm Dialog */}
       <BottomSheet

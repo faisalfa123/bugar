@@ -1,4 +1,5 @@
 mod api;
+mod bridge;
 mod db;
 mod hdd;
 mod mastermind;
@@ -7,6 +8,7 @@ mod persistence;
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
     Router,
@@ -120,8 +122,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("ℹ️ Akses terbuka (BUGAR_PIN tidak disetel).");
     }
 
-    // Configure Routes
-    let app = Router::new()
+    // Scoped Bridge API routes for Bumiayu Hall with strict local-only CORS
+    let bridge_routes = Router::new()
+        .route(
+            "/api/bridge/v1/tokens",
+            post(bridge::create_token_handler)
+                .get(bridge::list_tokens_handler)
+                .options(bridge::bridge_preflight_handler),
+        )
+        .route(
+            "/api/bridge/v1/tokens/:id",
+            delete(bridge::revoke_token_handler).options(bridge::bridge_preflight_handler),
+        )
+        .route(
+            "/api/bridge/v1/health",
+            get(bridge::bridge_health_handler).options(bridge::bridge_preflight_handler),
+        )
+        .route(
+            "/api/bridge/v1/summary",
+            get(bridge::bridge_summary_handler).options(bridge::bridge_preflight_handler),
+        )
+        .route(
+            "/api/bridge/v1/logs",
+            post(bridge::bridge_logs_handler).options(bridge::bridge_preflight_handler),
+        )
+        .layer(middleware::from_fn(bridge::bridge_cors_middleware))
+        .with_state(state.clone());
+
+    // Existing Core Routes (unchanged permissive CORS)
+    let core_routes = Router::new()
         // Core API Endpoints
         .route("/api/health", get(api::health_handler))
         .route("/api/auth/status", get(api::auth_status_handler))
@@ -149,6 +178,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Static assets fallback (rust-embed)
         .fallback(static_asset_handler)
         .layer(CorsLayer::permissive());
+
+    let app = core_routes.merge(bridge_routes);
 
     let addr: SocketAddr = format!("{}:{}", args.host, args.port).parse()?;
     println!("🚀 Server mendengarkan pada http://{}", addr);

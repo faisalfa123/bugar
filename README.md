@@ -214,5 +214,30 @@ Frontend akan secara otomatis menampilkan **Keypad Layar Kunci PIN** yang elegan
 
 ---
 
+## 🔗 REST JSON Bridge API (`/api/bridge/v1/`) — Integrasi Bumiayu Hall
+
+BUGAR menyediakan Bridge API ringan dengan **Scoped Integration Token** (`X-Bridge-Token`, disimpan sebagai hash **SHA-256** di SQLite), **idempotency 30 hari** (`Idempotency-Key` / `client_entry_id`), dan **CORS lokal ketat** (`localhost`, `127.0.0.1`, `192.168.*.*`, `100.*.*.*`, atau env `BRIDGE_ALLOWED_ORIGINS`).
+
+### Manajemen Token (auth PIN / sesi login existing bila `BUGAR_PIN` aktif, atau via UI Pengaturan -> Bridge API)
+- `POST /api/bridge/v1/tokens` — membuat token baru (`bhb_...`, hanya ditampilkan sekali).
+- `GET /api/bridge/v1/tokens` — daftar token tanpa hash/secret.
+- `DELETE /api/bridge/v1/tokens/:id` — mencabut token (`revoked_at`).
+
+### Endpoint Integrasi (wajib header `X-Bridge-Token`)
+- `GET /api/bridge/v1/health` (scope: `read` atau `write`)
+- `GET /api/bridge/v1/summary?date=YYYY-MM-DD` (scope: `read`)
+- `POST /api/bridge/v1/logs` (scope: `write`, dukung `Idempotency-Key` / `client_entry_id`)
+
+Format error seragam:
+```json
+{
+  "ok": false,
+  "error_code": "INVALID_TOKEN | INSUFFICIENT_SCOPE | VALIDATION_ERROR | NOT_FOUND | CONFLICT | INTERNAL_ERROR",
+  "message": "Pesan ramah dalam Bahasa Indonesia."
+}
+```
+
+---
+
 ## 📄 Lisensi
 Hak Cipta (c) 2026 Faisal. Dirilis di bawah lisensi [MIT](LICENSE).

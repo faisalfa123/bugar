@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, Result, Transaction};
 use std::path::{Path, PathBuf};
 use crate::models::*;
 
-const CURRENT_SCHEMA_VERSION: i32 = 2;
+const CURRENT_SCHEMA_VERSION: i32 = 3;
 
 pub struct Database {
     conn: Connection,
@@ -228,7 +228,27 @@ impl Database {
                 distance_km REAL,
                 updated_at INTEGER NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_health_connect_user_date ON health_connect_logs(user_id, date);"
+            CREATE INDEX IF NOT EXISTS idx_health_connect_user_date ON health_connect_logs(user_id, date);
+
+            CREATE TABLE IF NOT EXISTS bridge_tokens (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                token_hash TEXT UNIQUE NOT NULL,
+                scopes TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                last_used_at INTEGER,
+                revoked_at INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_bridge_tokens_hash ON bridge_tokens(token_hash);
+
+            CREATE TABLE IF NOT EXISTS bridge_idempotency (
+                key TEXT PRIMARY KEY,
+                endpoint TEXT NOT NULL,
+                status_code INTEGER NOT NULL,
+                response_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_bridge_idempotency_created ON bridge_idempotency(created_at);"
         )?;
 
         // Safe idempotent migration for older SQLite databases without is_rest_day
@@ -1205,5 +1225,152 @@ impl Database {
     pub fn delete_food_log(&self, id: &str) -> Result<usize> {
         let deleted = self.conn.execute("DELETE FROM food_logs WHERE id = ?1", params![id])?;
         Ok(deleted)
+    }
+
+    /// Create a scoped integration token record (stores SHA-256 hash only, never plaintext)
+    pub fn create_bridge_token(
+        &self,
+        id: &str,
+        label: &str,
+        token_hash: &str,
+        scopes: &[String],
+        created_at: i64,
+    ) -> Result<()> {
+        let scopes_json = serde_json::to_string(scopes).unwrap_or_else(|_| "[]".to_string());
+        self.conn.execute(
+            "INSERT INTO bridge_tokens (id, label, token_hash, scopes, created_at, last_used_at, revoked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL)",
+            params![id, label, token_hash, scopes_json, created_at],
+        )?;
+        Ok(())
+    }
+
+    /// List all bridge tokens without returning token_hash or any secret material
+    pub fn list_bridge_tokens(&self) -> Result<Vec<(String, String, Vec<String>, i64, Option<i64>, Option<i64>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, label, scopes, created_at, last_used_at, revoked_at
+             FROM bridge_tokens
+             ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let scopes_json: String = row.get(2)?;
+            let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                scopes,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// Return all non-revoked bridge tokens with hashes for constant-time verification
+    pub fn list_active_bridge_token_hashes(&self) -> Result<Vec<(String, String, Vec<String>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, token_hash, scopes
+             FROM bridge_tokens
+             WHERE revoked_at IS NULL",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let scopes_json: String = row.get(2)?;
+            let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
+            Ok((row.get(0)?, row.get(1)?, scopes))
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// Update last_used_at timestamp for a verified bridge token
+    pub fn touch_bridge_token(&self, id: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE bridge_tokens SET last_used_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        Ok(())
+    }
+
+    /// Revoke a bridge token by setting revoked_at = now. Returns rows updated.
+    pub fn revoke_bridge_token(&self, id: &str, now: i64) -> Result<usize> {
+        let updated = self.conn.execute(
+            "UPDATE bridge_tokens SET revoked_at = COALESCE(revoked_at, ?1) WHERE id = ?2",
+            params![now, id],
+        )?;
+        Ok(updated)
+    }
+
+    /// Look up a stored idempotency response for the given key and endpoint (retains >= 30 days)
+    pub fn get_bridge_idempotency(&self, key: &str, endpoint: &str) -> Result<Option<(i32, String)>> {
+        let thirty_days_ms: i64 = 30 * 24 * 3600 * 1000;
+        let cutoff = chrono::Utc::now().timestamp_millis() - thirty_days_ms;
+        let mut stmt = self.conn.prepare(
+            "SELECT status_code, response_json
+             FROM bridge_idempotency
+             WHERE key = ?1 AND endpoint = ?2 AND created_at >= ?3
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![key, endpoint, cutoff])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some((row.get(0)?, row.get(1)?)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Persist an idempotency record and prune entries older than 30 days
+    pub fn save_bridge_idempotency(
+        &self,
+        key: &str,
+        endpoint: &str,
+        status_code: i32,
+        response_json: &str,
+        created_at: i64,
+    ) -> Result<()> {
+        let thirty_days_ms: i64 = 30 * 24 * 3600 * 1000;
+        let cutoff = created_at - thirty_days_ms;
+        self.conn.execute(
+            "DELETE FROM bridge_idempotency WHERE created_at < ?1",
+            params![cutoff],
+        )?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO bridge_idempotency (key, endpoint, status_code, response_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![key, endpoint, status_code, response_json, created_at],
+        )?;
+        Ok(())
+    }
+
+    /// Retrieve the primary active user ID for bridge operations (first user profile or account, else "default-user")
+    pub fn primary_user_id(&self) -> String {
+        if let Ok(id) = self
+            .conn
+            .query_row("SELECT id FROM user_profiles ORDER BY updated_at DESC LIMIT 1", [], |r| {
+                r.get::<_, String>(0)
+            })
+        {
+            if !id.trim().is_empty() {
+                return id;
+            }
+        }
+        if let Ok(id) = self
+            .conn
+            .query_row("SELECT id FROM accounts ORDER BY created_at ASC LIMIT 1", [], |r| {
+                r.get::<_, String>(0)
+            })
+        {
+            if !id.trim().is_empty() {
+                return id;
+            }
+        }
+        "default-user".to_string()
     }
 }

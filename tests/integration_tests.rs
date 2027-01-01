@@ -443,4 +443,79 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_bridge_token_hash_constant_time_and_revoke() {
+        use bugar::bridge::{constant_time_eq, generate_raw_bridge_token, hash_bridge_token};
+        use bugar::db::Database;
+
+        let dir = std::env::temp_dir().join(format!("bugar_bridge_tok_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("bugar.db");
+
+        let raw = generate_raw_bridge_token();
+        assert!(raw.starts_with("bhb_"), "Token mentah harus berawalan bhb_");
+        assert!(raw.len() >= 47, "Token mentah harus memuat minimal 32 byte base64url");
+
+        let hash = hash_bridge_token(&raw);
+        assert_eq!(hash.len(), 64, "Hash token harus SHA-256 hex 64 karakter");
+        assert_ne!(hash, raw, "Hash tidak boleh sama dengan token mentah");
+        assert!(constant_time_eq(hash.as_bytes(), hash_bridge_token(&raw).as_bytes()));
+        assert!(!constant_time_eq(hash.as_bytes(), hash_bridge_token("bhb_salah").as_bytes()));
+
+        let db = Database::open(&db_path).expect("Gagal buka DB");
+        let now = chrono::Utc::now().timestamp_millis();
+        db.create_bridge_token("bt-1", "Bumiayu Hall", &hash, &["read".to_string()], now)
+            .expect("Gagal simpan token");
+
+        let listed = db.list_bridge_tokens().expect("Gagal list token");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].1, "Bumiayu Hall");
+        assert_eq!(listed[0].2, vec!["read".to_string()]);
+        assert!(listed[0].5.is_none());
+
+        let active = db.list_active_bridge_token_hashes().expect("Gagal list hash aktif");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].1, hash);
+
+        let revoked_rows = db.revoke_bridge_token("bt-1", now + 10).expect("Gagal revoke");
+        assert_eq!(revoked_rows, 1);
+
+        let active_after = db.list_active_bridge_token_hashes().expect("Gagal list hash setelah revoke");
+        assert!(active_after.is_empty(), "Token yang dicabut tidak boleh aktif lagi");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bridge_idempotency_store_and_retention() {
+        use bugar::db::Database;
+
+        let dir = std::env::temp_dir().join(format!("bugar_bridge_idem_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("bugar.db");
+
+        let db = Database::open(&db_path).expect("Gagal buka DB");
+        let now = chrono::Utc::now().timestamp_millis();
+        let ep = "POST /api/bridge/v1/logs";
+        let resp = r#"{"ok":true,"applied_count":1,"entry_ids":["e1"],"idempotent_replay":false}"#;
+
+        db.save_bridge_idempotency("hall-key-1", ep, 201, resp, now)
+            .expect("Gagal simpan idempotency");
+        let hit = db
+            .get_bridge_idempotency("hall-key-1", ep)
+            .expect("Gagal query idempotency")
+            .expect("Key baru harus ditemukan");
+        assert_eq!(hit.0, 201);
+        assert_eq!(hit.1, resp);
+
+        let miss = db
+            .get_bridge_idempotency("hall-key-1", "POST /api/bridge/v1/other")
+            .expect("Gagal query endpoint lain");
+        assert!(miss.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
