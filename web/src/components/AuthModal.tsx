@@ -8,8 +8,8 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
-  const { login, register } = useAuth();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const { login, register, loginAppAdmin } = useAuth();
+  const [mode, setMode] = useState<'login' | 'register' | 'admin'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -28,6 +28,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
 
     if (mode === 'login') {
       const res = await login(username, password);
+      if (!res.success) {
+        setErrorMsg(res.message);
+      } else {
+        onClose();
+      }
+    } else if (mode === 'admin') {
+      const res = await loginAppAdmin(username, password);
       if (!res.success) {
         setErrorMsg(res.message);
       } else {
@@ -54,11 +61,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     <BottomSheet
       isOpen={isOpen}
       onClose={onClose}
-      title={mode === 'login' ? 'Masuk Akun BUGAR' : 'Daftar Akun Baru'}
-      subtitle="Memisahkan riwayat pribadi Anda bila server dipakai bersama di rumah"
+      title={
+        mode === 'login'
+          ? 'Masuk Akun BUGAR'
+          : mode === 'admin'
+            ? 'Masuk Admin Aplikasi'
+            : 'Daftar Akun Baru'
+      }
+      subtitle={
+        mode === 'admin'
+          ? 'Akun pengelola khusus tanpa data tubuh pribadi dan tanpa hak server/root'
+          : 'Memisahkan riwayat pribadi Anda bila server dipakai bersama di rumah'
+      }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-2" role="tablist">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-2" role="tablist">
           <button
             type="button"
             role="tab"
@@ -67,7 +84,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               setMode('login');
               setErrorMsg('');
             }}
-            className={`min-h-[42px] rounded-lg text-xs font-bold transition-colors ${
+            className={`min-h-[44px] rounded-lg text-xs font-bold transition-colors ${
               mode === 'login' ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink'
             }`}
           >
@@ -81,13 +98,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               setMode('register');
               setErrorMsg('');
             }}
-            className={`min-h-[42px] rounded-lg text-xs font-bold transition-colors ${
+            className={`min-h-[44px] rounded-lg text-xs font-bold transition-colors ${
               mode === 'register' ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink'
             }`}
           >
             Daftar Baru
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'admin'}
+            onClick={() => {
+              setMode('admin');
+              setErrorMsg('');
+            }}
+            className={`min-h-[44px] rounded-lg text-xs font-bold transition-colors ${
+              mode === 'admin' ? 'bg-surface text-ink shadow-sm' : 'text-ink-2 hover:text-ink'
+            }`}
+          >
+            Admin Aplikasi
+          </button>
         </div>
+
+        {mode === 'admin' && (
+          <div className="p-3 rounded-xl bg-surface-2 border border-line text-xs text-ink-2 leading-relaxed">
+            Akun Admin Aplikasi dibuat dari terminal server (<code className="font-semibold text-ink">bugar --setup-admin</code>), terpisah dari akun kebugaran pribadi, dan tidak memiliki akses root maupun pengaturan server.
+          </div>
+        )}
 
         {errorMsg && (
           <div className="p-3 rounded-xl bg-danger-soft text-danger text-xs font-semibold" role="alert">
@@ -228,7 +265,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             disabled={isSubmitting}
             className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm transition-colors disabled:opacity-50"
           >
-            {isSubmitting ? 'Memproses...' : mode === 'login' ? 'Masuk Sekarang' : 'Buat Akun & Masuk'}
+            {isSubmitting
+              ? 'Memproses...'
+              : mode === 'login'
+                ? 'Masuk Sekarang'
+                : mode === 'admin'
+                  ? 'Masuk sebagai Admin Aplikasi'
+                  : 'Buat Akun & Masuk'}
           </button>
         </form>
       </div>

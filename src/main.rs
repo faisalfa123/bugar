@@ -1,4 +1,5 @@
 mod api;
+mod app_admin;
 mod bridge;
 mod db;
 mod hdd;
@@ -15,6 +16,7 @@ use axum::{
 };
 use clap::Parser;
 use rust_embed::RustEmbed;
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::Path;
 use tower_http::cors::CorsLayer;
@@ -50,6 +52,189 @@ pub struct Args {
     /// External HDD Directory for human-readable backups & configuration
     #[arg(long = "hdd-dir", default_value = "/mnt/hdd1/bugar", env = "BUGAR_HDD_DIR")]
     pub hdd_dir: String,
+
+    /// Setup atau perbarui akun Admin Aplikasi mandiri (terpisah dari akun pribadi, tanpa hak root/server)
+    #[arg(long = "setup-admin", default_value_t = false)]
+    pub setup_admin: bool,
+
+    /// Username Admin Aplikasi (digunakan bersama --setup-admin)
+    #[arg(long = "admin-username")]
+    pub admin_username: Option<String>,
+
+    /// Kata sandi Admin Aplikasi (digunakan bersama --setup-admin)
+    #[arg(long = "admin-password")]
+    pub admin_password: Option<String>,
+
+    /// Nama tampilan Admin Aplikasi (digunakan bersama --setup-admin)
+    #[arg(long = "admin-display-name")]
+    pub admin_display_name: Option<String>,
+
+    /// Batas slot pemegang lencana Admin (digunakan bersama --setup-admin)
+    #[arg(long = "max-app-admins")]
+    pub max_app_admins: Option<i64>,
+
+    /// Ubah batas maksimal pemegang lencana Admin Aplikasi (khusus terminal server)
+    #[arg(long = "set-max-app-admins")]
+    pub set_max_app_admins: Option<i64>,
+
+    /// Tampilkan daftar akun Admin Aplikasi dan pemegang lencana Admin
+    #[arg(long = "app-admin-list", default_value_t = false)]
+    pub app_admin_list: bool,
+
+    /// Cabut lencana Admin dari user_id atau username tertentu
+    #[arg(long = "app-admin-revoke-grant")]
+    pub app_admin_revoke_grant: Option<String>,
+
+    /// Buat Master Bridge Token (scope read, write, admin) khusus Bumiayu Hall
+    #[arg(long = "bridge-master-create")]
+    pub bridge_master_create: Option<String>,
+
+    /// Tampilkan daftar metadata token Bridge tanpa secret atau hash
+    #[arg(long = "bridge-token-list", default_value_t = false)]
+    pub bridge_token_list: bool,
+
+    /// Cabut token Bridge berdasarkan ID
+    #[arg(long = "bridge-token-revoke")]
+    pub bridge_token_revoke: Option<String>,
+}
+
+fn read_cli_line(prompt: &str) -> String {
+    print!("{}", prompt);
+    let _ = io::stdout().flush();
+    let mut buf = String::new();
+    let _ = io::stdin().read_line(&mut buf);
+    buf.trim().to_string()
+}
+
+fn run_cli_commands_if_requested(args: &Args, database: &Database) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut handled = false;
+
+    if let Some(limit) = args.set_max_app_admins {
+        if !(1..=20).contains(&limit) {
+            return Err("Batas --set-max-app-admins harus antara 1 sampai 20.".into());
+        }
+        database.set_max_app_admins(limit)?;
+        println!("Batas maksimal pemegang lencana Admin Aplikasi diperbarui menjadi {}.", limit);
+        handled = true;
+    }
+
+    if args.setup_admin {
+        println!("==========================================================");
+        println!("  Setup Admin Aplikasi BUGAR");
+        println!("  Fungsi: akun pengelola khusus integrasi & lencana Admin.");
+        println!("  Catatan: terpisah dari akun kebugaran pribadi dan TIDAK");
+        println!("  memiliki hak root maupun kendali pengaturan server.");
+        println!("==========================================================");
+
+        if let Some(limit) = args.max_app_admins {
+            if !(1..=20).contains(&limit) {
+                return Err("Batas --max-app-admins harus antara 1 sampai 20.".into());
+            }
+            database.set_max_app_admins(limit)?;
+        }
+
+        let username = match args.admin_username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(u) => u.to_string(),
+            None => read_cli_line("Username Admin Aplikasi: "),
+        };
+        if username.len() < 3 {
+            return Err("Username Admin Aplikasi minimal 3 karakter.".into());
+        }
+
+        let password = match args.admin_password.as_deref().filter(|s| !s.is_empty()) {
+            Some(p) => p.to_string(),
+            None => read_cli_line("Kata sandi Admin Aplikasi (min. 4 karakter): "),
+        };
+        if password.len() < 4 {
+            return Err("Kata sandi Admin Aplikasi minimal 4 karakter.".into());
+        }
+
+        let display_name = args
+            .admin_display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Admin Aplikasi")
+            .to_string();
+
+        let pw_hash = AppState::hash_password(&password);
+        let adm = database.upsert_app_admin(&username, &pw_hash, &display_name)?;
+        println!("Akun Admin Aplikasi siap: {} ({})", adm.username, adm.display_name);
+        println!("Batas slot lencana Admin: {}", database.get_max_app_admins());
+        handled = true;
+    }
+
+    if args.app_admin_list {
+        let admins = database.list_app_admins()?;
+        let grants = database.list_app_admin_grants()?;
+        let max_admins = database.get_max_app_admins();
+        println!("Akun Admin Aplikasi Mandiri ({}):", admins.len());
+        if admins.is_empty() {
+            println!("  (belum ada, jalankan bugar --setup-admin)");
+        } else {
+            for (id, uname, dname, _) in admins {
+                println!("  - {} | {} ({})", id, uname, dname);
+            }
+        }
+        println!("Pemegang Lencana Admin ({}/{} slot):", grants.len(), max_admins);
+        if grants.is_empty() {
+            println!("  (belum ada akun pribadi yang ditautkan)");
+        } else {
+            for g in grants {
+                println!("  - {} | @{} ({})", g.user_id, g.username, g.display_name);
+            }
+        }
+        handled = true;
+    }
+
+    if let Some(ref target) = args.app_admin_revoke_grant {
+        let removed = database.revoke_app_admin_badge(target)?;
+        if removed == 0 {
+            println!("Tautan lencana Admin untuk '{}' tidak ditemukan.", target);
+        } else {
+            println!("Lencana Admin untuk '{}' berhasil dicabut.", target);
+        }
+        handled = true;
+    }
+
+    if let Some(ref label) = args.bridge_master_create {
+        let (id, raw_token) = bridge::create_master_bridge_token(database, label)?;
+        println!("Master Bridge Token berhasil dibuat.");
+        println!("ID     : {}", id);
+        println!("Label  : {}", label.trim());
+        println!("Scopes : read, write, admin");
+        println!("Token  : {}", raw_token);
+        println!("PENTING: Token ini hanya ditampilkan sekali. Tempelkan ke menu Admin Bumiayu Hall.");
+        handled = true;
+    }
+
+    if args.bridge_token_list {
+        let tokens = database.list_bridge_tokens()?;
+        println!("Daftar Token Bridge ({}):", tokens.len());
+        if tokens.is_empty() {
+            println!("  (belum ada token)");
+        } else {
+            for t in tokens {
+                let status = if t.revoked_at.is_some() { "dicabut" } else { "aktif" };
+                let kind = if t.scopes.iter().any(|s| s == "admin") { "master" } else { "akun" };
+                println!("  - {} | {} | {} | {} | scopes={}", t.id, t.label, kind, status, t.scopes.join(","));
+            }
+        }
+        handled = true;
+    }
+
+    if let Some(ref tok_id) = args.bridge_token_revoke {
+        let now = chrono::Utc::now().timestamp_millis();
+        let updated = database.revoke_bridge_token(tok_id.trim(), now)?;
+        if updated == 0 {
+            println!("Token Bridge '{}' tidak ditemukan.", tok_id.trim());
+        } else {
+            println!("Token Bridge '{}' berhasil dicabut.", tok_id.trim());
+        }
+        handled = true;
+    }
+
+    Ok(handled)
 }
 
 #[tokio::main]
@@ -95,31 +280,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let session_secret = persistence::ensure_session_secret(data_dir);
 
-    println!("==========================================================");
-    println!("  🏋️ BUGAR Edge Server v{}", env!("CARGO_PKG_VERSION"));
-    println!("  Arsitektur : {}", std::env::consts::ARCH);
-    println!("  Port Server: {} (HTTP lokal)", args.port);
-    println!("  Database   : {}", db_path.display());
-    println!("  Backup HDD : {}", args.hdd_dir);
-    println!("  Secret .env: {} ({} karakter)", data_dir.join(".env").display(), session_secret.len());
-    println!("==========================================================");
+    let is_cli_only = args.setup_admin
+        || args.set_max_app_admins.is_some()
+        || args.app_admin_list
+        || args.app_admin_revoke_grant.is_some()
+        || args.bridge_master_create.is_some()
+        || args.bridge_token_list
+        || args.bridge_token_revoke.is_some();
+
+    if !is_cli_only {
+        println!("==========================================================");
+        println!("  BUGAR Edge Server v{}", env!("CARGO_PKG_VERSION"));
+        println!("  Arsitektur : {}", std::env::consts::ARCH);
+        println!("  Port Server: {} (HTTP lokal)", args.port);
+        println!("  Database   : {}", db_path.display());
+        println!("  Backup HDD : {}", args.hdd_dir);
+        println!("  Secret .env: {} ({} karakter)", data_dir.join(".env").display(), session_secret.len());
+        println!("==========================================================");
+    }
 
     // Initialize Database
     let mut database = Database::open(&db_path)
         .map_err(|e| format!("Gagal menginisialisasi SQLite database: {:?}", e))?;
-    println!("✅ SQLite database siap (WAL Mode, synchronous NORMAL).");
+
+    if run_cli_commands_if_requested(&args, &database)? {
+        return Ok(());
+    }
+
+    println!("SQLite database siap (WAL Mode, synchronous NORMAL).");
 
     // Disaster Recovery Check: If database is completely empty, check backup_latest.json
     let hdd_manager = HddManager::new(&args.hdd_dir);
     if hdd_manager.try_recover_empty_db(&mut database) {
-        println!("🎉 Database & akun berhasil dipulihkan dari cadangan HDD: {}", args.hdd_dir);
+        println!("Database dan akun berhasil dipulihkan dari cadangan HDD: {}", args.hdd_dir);
     }
 
     let state = AppState::new_with_secret(database, &args.hdd_dir, session_secret);
     if state.pin_hash.is_some() {
-        println!("🔒 Proteksi PIN aktif (BUGAR_PIN terdeteksi).");
+        println!("Proteksi PIN aktif (BUGAR_PIN terdeteksi).");
     } else {
-        println!("ℹ️ Akses terbuka (BUGAR_PIN tidak disetel).");
+        println!("Akses terbuka (BUGAR_PIN tidak disetel).");
     }
 
     // Scoped Bridge API routes for Bumiayu Hall with strict local-only CORS
@@ -137,6 +337,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/bridge/v1/health",
             get(bridge::bridge_health_handler).options(bridge::bridge_preflight_handler),
+        )
+        .route(
+            "/api/bridge/v1/users",
+            get(bridge::bridge_users_handler).options(bridge::bridge_preflight_handler),
+        )
+        .route(
+            "/api/bridge/v1/users/verify",
+            post(bridge::bridge_verify_user_handler).options(bridge::bridge_preflight_handler),
         )
         .route(
             "/api/bridge/v1/summary",
@@ -159,6 +367,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/login", post(api::auth_login_handler))
         .route("/api/auth/me", get(api::auth_me_handler))
         .route("/api/auth/logout", post(api::auth_logout_handler))
+        // Dedicated App Admin routes (separate from personal accounts, no root/server control)
+        .route("/api/app-admin/status", get(app_admin::app_admin_status_handler))
+        .route("/api/app-admin/login", post(app_admin::app_admin_login_handler))
+        .route("/api/app-admin/link", post(app_admin::app_admin_link_handler))
+        .route("/api/app-admin/grants/:user_id", delete(app_admin::app_admin_revoke_grant_handler))
+        .route("/api/app-admin/logout", post(app_admin::app_admin_logout_handler))
         .route("/api/cast/event", post(api::workout_cast_event_handler))
         .route("/api/cast/status", get(api::workout_cast_status_handler))
         .route("/api/health-connect/sync", post(api::health_connect_sync_handler))

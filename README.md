@@ -214,29 +214,46 @@ Frontend akan secara otomatis menampilkan **Keypad Layar Kunci PIN** yang elegan
 
 ---
 
-## 🔗 REST JSON Bridge API (`/api/bridge/v1/`) - Integrasi Bumiayu Hall (v0.1.8)
+## 🔗 REST JSON Bridge API (`/api/bridge/v1/`) - Integrasi Bumiayu Hall (v0.1.9)
 
-BUGAR menyediakan Bridge API ringan dengan **Scoped Integration Token** (`X-Bridge-Token`, disimpan sebagai hash **SHA-256** di SQLite) yang terikat langsung ke `account_id` (`user_profiles.id`), **idempotency 30 hari per akun** (`Idempotency-Key` / `client_entry_id`), dan **CORS lokal ketat** (`localhost`, `127.0.0.1`, `192.168.*.*`, `100.*.*.*`, atau env `BRIDGE_ALLOWED_ORIGINS`).
+BUGAR mendukung **1 Master Bridge Token** (`X-Bridge-Token`, scope `["read", "write", "admin"]`, disimpan sebagai hash **SHA-256** di SQLite) untuk menghubungkan seluruh akun terdaftar ke Bumiayu Hall tanpa membuat satu token per akun. Token per-akun lama (v0.1.8) tetap kompatibel secara mundur.
 
-### Manajemen Token (auth PIN / sesi login existing bila `BUGAR_PIN` aktif, atau via UI Pengaturan -> Bridge API)
-- `POST /api/bridge/v1/tokens` - membuat token baru (`bhb_...`, hanya ditampilkan sekali). Menerima field opsional `account_id` (atau memakai profil sesi aktif / profil tunggal) dan memvalidasi keberadaannya di `user_profiles`.
-- `GET /api/bridge/v1/tokens` - daftar token (`account_id`, `account_name`, `scopes`, waktu terakhir dipakai) dan daftar `profiles`, tanpa `token_hash` maupun secret.
-- `DELETE /api/bridge/v1/tokens/:id` - mencabut token (`revoked_at`).
+### Setup Admin Aplikasi & Master Bridge (Terminal Server)
+Akun Admin Aplikasi terpisah dari akun kebugaran pribadi, tidak menyimpan data tubuh, dan **tidak** memiliki hak root maupun kendali pengaturan server. Batas slot pemegang lencana Admin (`max_app_admins`, default `3`) hanya dapat diubah melalui terminal server:
+
+```bash
+# Buat akun Admin Aplikasi mandiri (interaktif atau via flag)
+bugar --db /var/lib/bugar/bugar.db --setup-admin
+
+# Ubah batas maksimal akun pribadi pemegang lencana Admin
+bugar --db /var/lib/bugar/bugar.db --set-max-app-admins 3
+
+# Buat 1 Master Bridge Token khusus Bumiayu Hall (hanya tampil sekali)
+bugar --db /var/lib/bugar/bugar.db --bridge-master-create "Bumiayu Hall"
+
+# Lihat daftar Admin Aplikasi & token Bridge (tanpa secret atau hash)
+bugar --db /var/lib/bugar/bugar.db --app-admin-list
+bugar --db /var/lib/bugar/bugar.db --bridge-token-list
+```
+
+### Manajemen Token & Admin Aplikasi (HTTP)
+- `GET /api/app-admin/status`, `POST /api/app-admin/login`, `POST /api/app-admin/link`, `DELETE /api/app-admin/grants/:user_id`, `POST /api/app-admin/logout`.
+- `POST /api/bridge/v1/tokens` hanya menerima scope `read` dan `write` (permintaan scope `admin` ditolak `403 INSUFFICIENT_SCOPE`).
+- `GET /api/bridge/v1/tokens` menampilkan flag `is_master` tanpa mengekspos `token_hash` maupun token mentah.
+- `DELETE /api/bridge/v1/tokens/:id` mewajibkan sesi Admin Aplikasi atau lencana Admin untuk mencabut token Master.
 
 ### Endpoint Integrasi (wajib header `X-Bridge-Token`)
-- `GET /api/bridge/v1/health` (scope: `read` atau `write`) - mengembalikan status, `scopes`, `account_id`, dan `account_name`.
-- `GET /api/bridge/v1/summary?date=YYYY-MM-DD` (scope: `read`) - hanya membaca data milik `account_id` token tersebut.
-- `POST /api/bridge/v1/logs` (scope: `write`, dukung `Idempotency-Key` / `client_entry_id`) - hanya menulis log ke `account_id` token tersebut dengan idempotency key terisolasi per akun.
-
-### Kompatibilitas Token Lama (v0.1.7)
-- Token lama dengan `account_id` kosong tetap diizinkan sementara hanya jika server memiliki profil tunggal. Jika terdapat lebih dari satu profil, request ditolak `401 INVALID_TOKEN` dan UI Pengaturan menampilkan peringatan untuk membuat token baru per akun.
-- Jika `account_id` yang terikat pada token sudah tidak ada di `user_profiles`, endpoint mengembalikan `404 NOT_FOUND`.
+- `GET /api/bridge/v1/health` - mengembalikan `is_master: true` dan `users_count` untuk token Master, atau `account_id`/`account_name` untuk token per-akun.
+- `GET /api/bridge/v1/users` (scope: `admin`) - daftar akun terdaftar tanpa `password_hash`.
+- `POST /api/bridge/v1/users/verify` (scope: `admin`) - verifikasi username/account_id dan kata sandi secara constant-time.
+- `GET /api/bridge/v1/summary?date=YYYY-MM-DD` (scope: `read`) - token Master wajib mengirim header `X-Bridge-Account-Id`.
+- `POST /api/bridge/v1/logs` (scope: `write`, dukung `Idempotency-Key` / `client_entry_id`) - token Master wajib mengirim header `X-Bridge-Account-Id` agar catatan masuk ke akun yang tepat.
 
 Format error seragam:
 ```json
 {
   "ok": false,
-  "error_code": "INVALID_TOKEN | INSUFFICIENT_SCOPE | VALIDATION_ERROR | NOT_FOUND | CONFLICT | INTERNAL_ERROR",
+  "error_code": "INVALID_TOKEN | INSUFFICIENT_SCOPE | INVALID_CREDENTIALS | VALIDATION_ERROR | NOT_FOUND | CONFLICT | INTERNAL_ERROR",
   "message": "Pesan ramah dalam Bahasa Indonesia."
 }
 ```

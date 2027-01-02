@@ -182,6 +182,7 @@ pub async fn auth_register_handler(
                 user_id: None,
                 username: None,
                 display_name: None,
+                is_app_admin: false,
                 message: "Username minimal 3 karakter dan password minimal 4 karakter.".to_string(),
             }),
         );
@@ -198,6 +199,7 @@ pub async fn auth_register_handler(
                     user_id: None,
                     username: None,
                     display_name: None,
+                    is_app_admin: false,
                     message: "Database lock error".to_string(),
                 }),
             )
@@ -214,6 +216,7 @@ pub async fn auth_register_handler(
                 user_id: None,
                 username: None,
                 display_name: None,
+                is_app_admin: false,
                 message: format!("Username '{}' sudah terdaftar. Silakan gunakan nama lain atau login.", username),
             }),
         );
@@ -254,6 +257,7 @@ pub async fn auth_register_handler(
                     user_id: Some(account.id),
                     username: Some(account.username),
                     display_name: Some(account.display_name),
+                    is_app_admin: false,
                     message: "Akun berhasil dibuat dan otomatis masuk.".to_string(),
                 }),
             )
@@ -268,6 +272,7 @@ pub async fn auth_register_handler(
                     user_id: None,
                     username: None,
                     display_name: None,
+                    is_app_admin: false,
                     message: "Gagal menyimpan akun ke database.".to_string(),
                 }),
             )
@@ -292,6 +297,7 @@ pub async fn auth_login_handler(
                     user_id: None,
                     username: None,
                     display_name: None,
+                    is_app_admin: false,
                     message: "Database lock error".to_string(),
                 }),
             )
@@ -309,6 +315,7 @@ pub async fn auth_login_handler(
                     user_id: None,
                     username: None,
                     display_name: None,
+                    is_app_admin: false,
                     message: "Username atau kata sandi tidak sesuai.".to_string(),
                 }),
             );
@@ -325,11 +332,13 @@ pub async fn auth_login_handler(
                 user_id: None,
                 username: None,
                 display_name: None,
+                is_app_admin: false,
                 message: "Username atau kata sandi tidak sesuai.".to_string(),
             }),
         );
     }
 
+    let is_app_admin = db.is_user_app_admin(&account.id);
     let token = db.create_session(&account.id).unwrap_or_else(|_| format!("tok-{}", uuid::Uuid::new_v4()));
     state.mirror_full_backup(&db);
 
@@ -341,6 +350,7 @@ pub async fn auth_login_handler(
             user_id: Some(account.id),
             username: Some(account.username),
             display_name: Some(account.display_name),
+            is_app_admin,
             message: "Login berhasil.".to_string(),
         }),
     )
@@ -362,6 +372,7 @@ pub async fn auth_me_handler(
                     user_id: None,
                     username: None,
                     display_name: None,
+                    is_app_admin: false,
                     message: "Token autentikasi tidak ditemukan.".to_string(),
                 }),
             );
@@ -380,6 +391,7 @@ pub async fn auth_me_handler(
                     user_id: None,
                     username: None,
                     display_name: None,
+                    is_app_admin: false,
                     message: "Database lock error".to_string(),
                 }),
             )
@@ -387,17 +399,21 @@ pub async fn auth_me_handler(
     };
 
     match db.verify_session(token) {
-        Ok(Some(account)) => (
-            StatusCode::OK,
-            Json(AuthAccountResponse {
-                success: true,
-                token: Some(token.to_string()),
-                user_id: Some(account.id),
-                username: Some(account.username),
-                display_name: Some(account.display_name),
-                message: "Sesi valid.".to_string(),
-            }),
-        ),
+        Ok(Some(account)) => {
+            let is_app_admin = db.is_user_app_admin(&account.id);
+            (
+                StatusCode::OK,
+                Json(AuthAccountResponse {
+                    success: true,
+                    token: Some(token.to_string()),
+                    user_id: Some(account.id),
+                    username: Some(account.username),
+                    display_name: Some(account.display_name),
+                    is_app_admin,
+                    message: "Sesi valid.".to_string(),
+                }),
+            )
+        }
         _ => (
             StatusCode::UNAUTHORIZED,
             Json(AuthAccountResponse {
@@ -406,6 +422,7 @@ pub async fn auth_me_handler(
                 user_id: None,
                 username: None,
                 display_name: None,
+                is_app_admin: false,
                 message: "Sesi telah kedaluwarsa atau tidak valid. Silakan login kembali.".to_string(),
             }),
         ),
@@ -433,6 +450,7 @@ pub async fn auth_logout_handler(
             user_id: None,
             username: None,
             display_name: None,
+            is_app_admin: false,
             message: "Berhasil keluar dari sesi akun.".to_string(),
         }),
     )

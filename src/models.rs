@@ -262,7 +262,45 @@ pub struct AuthAccountResponse {
     pub user_id: Option<String>,
     pub username: Option<String>,
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub is_app_admin: bool,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppAdminAccount {
+    pub id: String,
+    pub username: String,
+    pub password_hash: String,
+    pub display_name: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppAdminSession {
+    pub token: String,
+    pub admin_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppAdminGrantInfo {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub granted_by_admin_id: String,
+    pub granted_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisteredAccountInfo {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub has_password: bool,
+    pub is_app_admin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

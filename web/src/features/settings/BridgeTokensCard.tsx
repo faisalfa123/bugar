@@ -9,6 +9,7 @@ interface BridgeTokenItem {
   scopes: string[];
   account_id: string;
   account_name: string;
+  is_master?: boolean;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
@@ -23,15 +24,18 @@ interface BridgeProfileOption {
 interface BridgeTokensCardProps {
   activeProfileId?: string;
   activeProfileName?: string;
+  canManageMaster?: boolean;
 }
 
 function buildAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const adminToken =
+    typeof localStorage !== 'undefined' ? localStorage.getItem('bugar_app_admin_token') : null;
   const pinToken = syncService.getAuthToken();
   const accountToken =
     typeof localStorage !== 'undefined' ? localStorage.getItem('bugar_account_token') : null;
   const usablePin = pinToken && pinToken !== 'open-access' ? pinToken : null;
-  const bearer = usablePin || accountToken || pinToken;
+  const bearer = adminToken || usablePin || accountToken || pinToken;
   if (bearer) {
     headers['Authorization'] = `Bearer ${bearer}`;
   }
@@ -61,6 +65,7 @@ function formatProfileLabel(p: BridgeProfileOption): string {
 export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
   activeProfileId,
   activeProfileName,
+  canManageMaster = true,
 }) => {
   const [tokens, setTokens] = useState<BridgeTokenItem[]>([]);
   const [profiles, setProfiles] = useState<BridgeProfileOption[]>([]);
@@ -220,7 +225,7 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
   };
 
   const activeTokens = tokens.filter((t) => !t.revoked_at);
-  const hasLegacyUnboundToken = activeTokens.some((t) => !t.account_id);
+  const hasLegacyUnboundToken = activeTokens.some((t) => !t.is_master && !t.account_id);
 
   return (
     <section className="card-surface rounded-2xl p-5 space-y-4">
@@ -231,7 +236,10 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
         <div className="min-w-0">
           <h3 className="text-base font-extrabold text-ink">Bridge API (Bumiayu Hall)</h3>
           <p className="text-xs text-ink-2 mt-0.5 leading-relaxed">
-            Buat token akses terikat ke satu akun atau profil keluarga agar asisten Bumiayu Hall hanya membaca dan mencatat data milik profil tersebut.
+            Untuk integrasi multi-pengguna yang efisien, buat 1 Master Bridge Token melalui terminal server:
+            {' '}
+            <code className="font-semibold text-ink">bugar --bridge-master-create &quot;Bumiayu Hall&quot;</code>.
+            Master Token tidak dapat dibuat lewat Web UI dan hanya dapat dipantau atau dicabut oleh Admin Aplikasi.
           </p>
         </div>
       </div>
@@ -276,12 +284,12 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
         </div>
       )}
 
-      {/* Create token form */}
+      {/* Create per-account token form (kept backward-compatible) */}
       <form onSubmit={handleCreate} className="space-y-3 pt-1">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label htmlFor="bridge-token-label" className="block text-xs font-bold text-ink-2 mb-1">
-              Label Token
+              Label Token (Per Akun, Opsional)
             </label>
             <input
               id="bridge-token-label"
@@ -367,7 +375,7 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
           <div className="p-3 rounded-xl bg-warning-soft border border-warning/30 text-warning text-xs font-semibold flex items-start gap-2" role="note">
             <Warning size={16} weight="bold" className="shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              Ada token lama yang belum terikat ke akun tertentu. Untuk isolasi penuh antar anggota keluarga, buat token baru per akun lalu cabut token lama.
+              Ada token lama yang belum terikat ke akun tertentu. Gunakan Master Bridge Token dari terminal server atau buat token baru per akun lalu cabut token lama.
             </span>
           </div>
         )}
@@ -376,15 +384,19 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
           <p className="text-xs text-ink-2 py-2">Memuat daftar token...</p>
         ) : activeTokens.length === 0 ? (
           <p className="text-xs text-ink-2 py-2">
-            Belum ada token Bridge aktif. Pilih profil lalu buat token di atas untuk mulai menghubungkan Bumiayu Hall.
+            Belum ada token Bridge aktif. Buat Master Bridge Token melalui terminal server atau buat token per akun di atas.
           </p>
         ) : (
           <ul className="space-y-2">
             {activeTokens.map((t) => {
+              const isMaster = Boolean(t.is_master || t.scopes.includes('admin'));
               const isBound = Boolean(t.account_id);
-              const badgeText = isBound
-                ? t.account_name || t.account_id
-                : 'Belum terikat akun (token lama)';
+              const badgeText = isMaster
+                ? 'Master Bridge (CLI)'
+                : isBound
+                  ? t.account_name || t.account_id
+                  : 'Belum terikat akun (token lama)';
+              const disableRevoke = isMaster && !canManageMaster;
               return (
                 <li
                   key={t.id}
@@ -395,9 +407,11 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
                       <p className="text-sm font-bold text-ink truncate">{t.label}</p>
                       <span
                         className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                          isBound
-                            ? 'bg-secondary-soft text-secondary'
-                            : 'bg-warning-soft text-warning'
+                          isMaster
+                            ? 'bg-primary-soft text-brand-on-soft'
+                            : isBound
+                              ? 'bg-secondary-soft text-secondary'
+                              : 'bg-warning-soft text-warning'
                         }`}
                       >
                         {badgeText}
@@ -409,9 +423,11 @@ export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
                   </div>
                   <button
                     type="button"
+                    disabled={disableRevoke}
+                    title={disableRevoke ? 'Hanya Admin Aplikasi yang dapat mencabut Master Bridge Token.' : undefined}
                     onClick={() => setRevokeTarget(t)}
                     aria-label={`Cabut token ${t.label}`}
-                    className="min-h-[40px] px-3 rounded-xl bg-danger-soft text-danger text-xs font-bold inline-flex items-center gap-1 shrink-0 hover:opacity-90"
+                    className="min-h-[44px] px-3 rounded-xl bg-danger-soft text-danger text-xs font-bold inline-flex items-center gap-1 shrink-0 hover:opacity-90 disabled:opacity-40"
                   >
                     <Trash size={14} weight="bold" aria-hidden="true" />
                     <span>Cabut</span>

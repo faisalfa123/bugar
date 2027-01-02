@@ -828,4 +828,260 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[tokio::test]
+    async fn test_v019_master_bridge_and_app_admin() {
+        use axum::{
+            body::to_bytes,
+            extract::{Path, Query, State},
+            http::{header, HeaderMap, HeaderValue, StatusCode},
+            response::Response,
+        };
+        use bugar::api::AppState;
+        use bugar::app_admin::{
+            app_admin_link_handler, app_admin_login_handler, app_admin_status_handler,
+            AppAdminCredsRequest,
+        };
+        use bugar::bridge::{
+            bridge_health_handler, bridge_logs_handler, bridge_summary_handler,
+            bridge_users_handler, bridge_verify_user_handler, create_master_bridge_token,
+            create_token_handler, revoke_token_handler, SummaryQuery,
+        };
+        use bugar::db::Database;
+        use serde_json::Value;
+
+        async fn read_json(resp: Response) -> (StatusCode, Value) {
+            let status = resp.status();
+            let bytes: axum::body::Bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::Null);
+            (status, val)
+        }
+
+        let base = std::env::temp_dir().join(format!("bugar_v019_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let db_path = base.join("bugar.db");
+        let hdd_dir = base.join("hdd");
+
+        let db = Database::open(&db_path).expect("Gagal buka DB");
+        let pw_a = AppState::hash_password("passA123");
+        let pw_b = AppState::hash_password("passB123");
+        let acc_a = db.create_account("ayah", &pw_a, "Ayah").unwrap();
+        let acc_b = db.create_account("ibu", &pw_b, "Ibu").unwrap();
+        let tok_user_a = db.create_session(&acc_a.id).unwrap();
+
+        // Setup standalone App Admin + max_app_admins = 1
+        let adm_hash = AppState::hash_password("admPass99");
+        db.set_max_app_admins(1).unwrap();
+        db.upsert_app_admin("admin_bugar", &adm_hash, "Admin Utama").unwrap();
+
+        // Create Master Bridge Token via CLI helper
+        let (master_id, master_raw) = create_master_bridge_token(&db, "Bumiayu Hall").unwrap();
+        let state = AppState::new_with_secret(db, hdd_dir.to_str().unwrap(), "secret-v019".to_string());
+
+        // 1. HTTP POST /api/bridge/v1/tokens requesting "admin" must be rejected 403
+        let mut hdr_user_a = HeaderMap::new();
+        hdr_user_a.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", tok_user_a)).unwrap(),
+        );
+        let (st_adm_http2, adm_http_json2) = read_json(
+            create_token_handler(
+                State(state.clone()),
+                hdr_user_a.clone(),
+                axum::body::Bytes::from(r#"{"label":"Illegal","scopes":["read","write","admin"]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_adm_http2, StatusCode::FORBIDDEN);
+        assert_eq!(adm_http_json2["error_code"], "INSUFFICIENT_SCOPE");
+
+        // 2. Non-admin personal user cannot revoke Master token (403)
+        let (st_rev_deny, _) = read_json(
+            revoke_token_handler(State(state.clone()), Path(master_id.clone()), hdr_user_a.clone()).await,
+        )
+        .await;
+        assert_eq!(st_rev_deny, StatusCode::FORBIDDEN);
+
+        // 3. Standalone App Admin login works and links personal badge respecting max=1 slot
+        let (st_login, login_json) = read_json(
+            app_admin_login_handler(
+                State(state.clone()),
+                axum::Json(AppAdminCredsRequest {
+                    username: "admin_bugar".to_string(),
+                    password: "admPass99".to_string(),
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_login, StatusCode::OK);
+        let adm_tok = login_json["token"].as_str().unwrap().to_string();
+
+        let (st_link_a, link_a) = read_json(
+            app_admin_link_handler(
+                State(state.clone()),
+                hdr_user_a.clone(),
+                axum::Json(AppAdminCredsRequest {
+                    username: "admin_bugar".to_string(),
+                    password: "admPass99".to_string(),
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_link_a, StatusCode::OK);
+        assert_eq!(link_a["is_app_admin"], true);
+
+        // Second personal user blocked because max_app_admins = 1
+        let tok_user_b = state.db.lock().unwrap().create_session(&acc_b.id).unwrap();
+        let mut hdr_user_b = HeaderMap::new();
+        hdr_user_b.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", tok_user_b)).unwrap(),
+        );
+        let (st_link_b, link_b) = read_json(
+            app_admin_link_handler(
+                State(state.clone()),
+                hdr_user_b,
+                axum::Json(AppAdminCredsRequest {
+                    username: "admin_bugar".to_string(),
+                    password: "admPass99".to_string(),
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_link_b, StatusCode::CONFLICT);
+        assert_eq!(link_b["error_code"], "SLOT_FULL");
+
+        // App Admin status reports 1/1 slots
+        let mut hdr_adm = HeaderMap::new();
+        hdr_adm.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", adm_tok)).unwrap(),
+        );
+        let (st_stat, stat_json) =
+            read_json(app_admin_status_handler(State(state.clone()), hdr_adm).await).await;
+        assert_eq!(st_stat, StatusCode::OK);
+        assert_eq!(stat_json["used_slots"], 1);
+        assert_eq!(stat_json["max_app_admins"], 1);
+
+        // 4. Master Bridge health, /users, and /users/verify
+        let mut hdr_master = HeaderMap::new();
+        hdr_master.insert("x-bridge-token", HeaderValue::from_str(&master_raw).unwrap());
+
+        let (sh, hj) = read_json(bridge_health_handler(State(state.clone()), hdr_master.clone()).await).await;
+        assert_eq!(sh, StatusCode::OK);
+        assert_eq!(hj["is_master"], true);
+        assert_eq!(hj["users_count"], 2);
+
+        let (su, uj) = read_json(bridge_users_handler(State(state.clone()), hdr_master.clone()).await).await;
+        assert_eq!(su, StatusCode::OK);
+        assert_eq!(uj["users"].as_array().unwrap().len(), 2);
+
+        let (sv_ok, vj_ok) = read_json(
+            bridge_verify_user_handler(
+                State(state.clone()),
+                hdr_master.clone(),
+                axum::body::Bytes::from(r#"{"username":"ayah","password":"passA123"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sv_ok, StatusCode::OK);
+        assert_eq!(vj_ok["user"]["id"], acc_a.id);
+        assert_eq!(vj_ok["user"]["is_app_admin"], true);
+
+        let (sv_bad, _) = read_json(
+            bridge_verify_user_handler(
+                State(state.clone()),
+                hdr_master.clone(),
+                axum::body::Bytes::from(r#"{"username":"ayah","password":"wrong"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sv_bad, StatusCode::UNAUTHORIZED);
+
+        // 5. Master Bridge requires X-Bridge-Account-Id (400 if missing, 404 if unknown)
+        let (sl_miss, _) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_master.clone(),
+                axum::body::Bytes::from(r#"{"date":"2027-01-02","daily_habit_logs":[{"water_ml":300}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sl_miss, StatusCode::BAD_REQUEST);
+
+        let mut hdr_unknown = hdr_master.clone();
+        hdr_unknown.insert("x-bridge-account-id", HeaderValue::from_static("does-not-exist"));
+        let (sl_404, _) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_unknown,
+                axum::body::Bytes::from(r#"{"date":"2027-01-02","daily_habit_logs":[{"water_ml":300}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sl_404, StatusCode::NOT_FOUND);
+
+        // 6. Master Bridge writes strictly isolated per X-Bridge-Account-Id
+        let mut hdr_m_a = hdr_master.clone();
+        hdr_m_a.insert("x-bridge-account-id", HeaderValue::from_str(&acc_a.id).unwrap());
+        let mut hdr_m_b = hdr_master.clone();
+        hdr_m_b.insert("x-bridge-account-id", HeaderValue::from_str(&acc_b.id).unwrap());
+
+        let (sla, _) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_m_a.clone(),
+                axum::body::Bytes::from(r#"{"date":"2027-01-02","daily_habit_logs":[{"water_ml":250}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sla, StatusCode::CREATED);
+
+        let (slb, _) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_m_b.clone(),
+                axum::body::Bytes::from(r#"{"date":"2027-01-02","daily_habit_logs":[{"water_ml":600}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(slb, StatusCode::CREATED);
+
+        let (ssa, sja) = read_json(
+            bridge_summary_handler(
+                State(state.clone()),
+                Query(SummaryQuery { date: Some("2027-01-02".to_string()) }),
+                hdr_m_a,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(ssa, StatusCode::OK);
+        assert_eq!(sja["daily_habit"]["water_ml"], 250.0);
+
+        let (ssb, sjb) = read_json(
+            bridge_summary_handler(
+                State(state.clone()),
+                Query(SummaryQuery { date: Some("2027-01-02".to_string()) }),
+                hdr_m_b,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(ssb, StatusCode::OK);
+        assert_eq!(sjb["daily_habit"]["water_ml"], 600.0);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

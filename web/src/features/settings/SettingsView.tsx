@@ -21,6 +21,7 @@ import { localDB } from '../../services/db';
 import { useAuth } from '../../services/authContext';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { BridgeTokensCard } from './BridgeTokensCard';
+import { AppAdminCard } from './AppAdminCard';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -45,7 +46,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenPinModal,
   onDataRestored,
 }) => {
-  const { account, logout, setShowAuthModal } = useAuth();
+  const { account, appAdminSession, logout, setShowAuthModal } = useAuth();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Profile form state
@@ -357,11 +358,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <section className="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
           <div>
-            <h3 className="text-base font-extrabold text-ink">Akun Pengguna</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-extrabold text-ink">Akun Pengguna</h3>
+              {(account?.isAppAdmin || appAdminSession) && (
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-primary-soft text-brand-on-soft">
+                  Admin
+                </span>
+              )}
+            </div>
             <p className="text-xs text-ink-2 mt-1">
               {account
                 ? `Masuk sebagai ${account.displayName} (@${account.username}). Catatan tersinkron ke akun Anda.`
-                : 'Saat ini catatan disimpan lokal di perangkat. Masuk atau daftar akun bila ingin memisahkan profil di server.'}
+                : appAdminSession
+                  ? `Sesi Admin Aplikasi aktif (@${appAdminSession.username}). Akun ini terpisah dari data kebugaran pribadi.`
+                  : 'Saat ini catatan disimpan lokal di perangkat. Masuk atau daftar akun bila ingin memisahkan profil di server.'}
             </p>
           </div>
 
@@ -405,6 +415,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </section>
       </div>
+
+      <AppAdminCard />
 
       {/* 4. Cadangan File & Server Rumah (Lanjutan) */}
       <section className="card-surface rounded-2xl p-4 sm:p-5 space-y-4">
@@ -553,6 +565,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <BridgeTokensCard
         activeProfileId={profile.id}
         activeProfileName={profile.name}
+        canManageMaster={Boolean(
+          appAdminSession ||
+            account?.isAppAdmin ||
+            (!account &&
+              (!health?.pin_protected ||
+                Boolean(syncService.getAuthToken() && syncService.getAuthToken() !== 'open-access')))
+        )}
       />
 
       {/* Logout Confirm Dialog */}

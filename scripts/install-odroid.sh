@@ -120,6 +120,39 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 EOF
 
+# First-time App Admin setup (interactive only; skipped on automated updates if already configured)
+if [ -t 0 ]; then
+    ADMIN_OUT=$("$INSTALL_BIN" --db "${DATA_DIR}/bugar.db" --hdd-dir "${HDD_DIR}" --app-admin-list 2>/dev/null || true)
+    if echo "$ADMIN_OUT" | grep -q "belum ada, jalankan"; then
+        echo ""
+        echo "----------------------------------------------------------"
+        echo "  Pengaturan Awal: Akun Admin Aplikasi BUGAR"
+        echo "  Fungsi: mengelola integrasi Bridge & lencana Admin."
+        echo "  Terpisah dari akun pribadi kebugaran dan TIDAK memiliki"
+        echo "  hak root maupun pengaturan server."
+        echo "----------------------------------------------------------"
+        read -r -p "Buat akun Admin Aplikasi sekarang? [Y/n]: " DO_ADMIN
+        if [ "${DO_ADMIN:-Y}" != "n" ] && [ "${DO_ADMIN:-Y}" != "N" ]; then
+            read -r -p "Username Admin Aplikasi (default: admin_bugar): " ADM_USER
+            ADM_USER="${ADM_USER:-admin_bugar}"
+            read -r -s -p "Kata sandi Admin Aplikasi (min. 4 karakter): " ADM_PASS
+            echo ""
+            read -r -p "Batas maksimal akun pribadi pemegang lencana Admin (default: 3): " ADM_MAX
+            ADM_MAX="${ADM_MAX:-3}"
+            if [ -n "$ADM_PASS" ]; then
+                "$INSTALL_BIN" --db "${DATA_DIR}/bugar.db" --hdd-dir "${HDD_DIR}" \
+                    --setup-admin --admin-username "$ADM_USER" --admin-password "$ADM_PASS" \
+                    --max-app-admins "$ADM_MAX" || true
+            fi
+        fi
+        read -r -p "Buat Master Bridge Token untuk Bumiayu Hall sekarang? [y/N]: " DO_MASTER
+        if [ "${DO_MASTER:-N}" = "y" ] || [ "${DO_MASTER:-N}" = "Y" ]; then
+            "$INSTALL_BIN" --db "${DATA_DIR}/bugar.db" --hdd-dir "${HDD_DIR}" \
+                --bridge-master-create "Bumiayu Hall" || true
+        fi
+    fi
+fi
+
 # Reload and enable service
 systemctl daemon-reload
 systemctl enable bugar.service
@@ -131,16 +164,22 @@ if systemctl is-active --quiet bugar.service; then
     LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")
     echo ""
     echo "=========================================================="
-    echo "🎉 BUGAR BERHASIL TERPASANG & AKTIF DI ODROID-C2!"
+    echo "BUGAR berhasil terpasang dan aktif."
     echo "=========================================================="
     echo " Akses Dashboard UI via browser:"
-    echo " 👉 http://${LOCAL_IP}:${DEFAULT_PORT}"
-    echo " 👉 http://localhost:${DEFAULT_PORT}"
+    echo "   http://${LOCAL_IP}:${DEFAULT_PORT}"
+    echo "   http://localhost:${DEFAULT_PORT}"
+    echo ""
+    echo " Perintah Admin & Master Bridge (terminal server):"
+    echo "   Setup Admin Aplikasi : ${INSTALL_BIN} --db ${DATA_DIR}/bugar.db --setup-admin"
+    echo "   Ubah batas Admin     : ${INSTALL_BIN} --db ${DATA_DIR}/bugar.db --set-max-app-admins 3"
+    echo "   Buat Master Token    : ${INSTALL_BIN} --db ${DATA_DIR}/bugar.db --bridge-master-create \"Bumiayu Hall\""
     echo ""
     echo " Status Service:  sudo systemctl status bugar"
     echo " Log Real-time:   sudo journalctl -u bugar -f"
     echo " File Database:   ${DATA_DIR}/bugar.db"
     echo "=========================================================="
 else
-    echo "⚠️ Service terpasang tetapi belum aktif. Periksa log: journalctl -u bugar -e"
+    echo "Peringatan: Service terpasang tetapi belum aktif. Periksa log: journalctl -u bugar -e"
 fi
+

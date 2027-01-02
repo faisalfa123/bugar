@@ -120,7 +120,7 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn normalize_scopes(scopes: &[String]) -> Result<Vec<String>, &'static str> {
+fn normalize_web_scopes(scopes: &[String]) -> Result<Vec<String>, (StatusCode, &'static str, &'static str)> {
     let mut out: Vec<String> = Vec::new();
     for s in scopes {
         let clean = s.trim().to_ascii_lowercase();
@@ -130,13 +130,55 @@ fn normalize_scopes(scopes: &[String]) -> Result<Vec<String>, &'static str> {
                     out.push(clean);
                 }
             }
-            _ => return Err("Scope hanya boleh berisi 'read' atau 'write'."),
+            "admin" => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "INSUFFICIENT_SCOPE",
+                    "Master Bridge Token (scope 'admin') hanya boleh dibuat lewat terminal server (--bridge-master-create).",
+                ));
+            }
+            _ => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Scope hanya boleh berisi 'read' atau 'write'.",
+                ));
+            }
         }
     }
     if out.is_empty() {
-        return Err("Minimal satu scope ('read' atau 'write') harus dipilih.");
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "Minimal satu scope ('read' atau 'write') harus dipilih.",
+        ));
     }
     Ok(out)
+}
+
+/// Creates a Master Bridge Token (`read`, `write`, `admin`) exclusively from server CLI.
+/// Returns `(id, raw_token_once)`.
+pub fn create_master_bridge_token(db: &Database, label: &str) -> Result<(String, String), String> {
+    let clean_label = label.trim();
+    if clean_label.is_empty() || clean_label.len() > 80 {
+        return Err("Label Master Token wajib diisi (maksimal 80 karakter).".to_string());
+    }
+    let id = format!("bt-master-{}", uuid::Uuid::new_v4());
+    let raw_token = generate_raw_bridge_token();
+    let token_hash = hash_bridge_token(&raw_token);
+    let scopes = vec!["read".to_string(), "write".to_string(), "admin".to_string()];
+    let now = chrono::Utc::now().timestamp_millis();
+    db.create_bridge_token(
+        &id,
+        clean_label,
+        &token_hash,
+        &scopes,
+        "",
+        "Master Bridge (Admin)",
+        now,
+    )
+    .map_err(|e| format!("Gagal menyimpan Master Bridge Token: {}", e))?;
+    Ok((id, raw_token))
 }
 
 fn profile_display_name(prof: &ProfileIdentity, fallback: &str) -> String {
@@ -157,24 +199,54 @@ fn profile_display_name(prof: &ProfileIdentity, fallback: &str) -> String {
     prof.id.clone()
 }
 
-/// Verifies the existing BUGAR admin/user auth for token management endpoints.
-/// Returns `Some(Some(account))` for a logged-in session token, `Some(None)` for PIN/open local auth,
-/// or `None` when unauthorized.
-fn authorize_admin(state: &AppState, headers: &HeaderMap) -> Option<Option<UserAccount>> {
+enum CallerAuth {
+    AppAdminStandalone,
+    User {
+        account: UserAccount,
+        is_app_admin: bool,
+    },
+    PinOrOpen,
+}
+
+impl CallerAuth {
+    fn can_manage_master(&self) -> bool {
+        match self {
+            CallerAuth::AppAdminStandalone | CallerAuth::PinOrOpen => true,
+            CallerAuth::User { is_app_admin, .. } => *is_app_admin,
+        }
+    }
+
+    fn session_account(&self) -> Option<&UserAccount> {
+        match self {
+            CallerAuth::User { account, .. } => Some(account),
+            _ => None,
+        }
+    }
+}
+
+/// Verifies existing BUGAR auth (standalone App Admin session, personal user session, or PIN/open access).
+fn authorize_admin(state: &AppState, headers: &HeaderMap) -> Option<CallerAuth> {
     if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()) {
         if let Some(bearer) = auth.strip_prefix("Bearer ") {
             let token = bearer.trim();
             if !token.is_empty() {
                 if let Ok(db) = state.db.lock() {
+                    if let Ok(Some(_)) = db.verify_app_admin_session(token) {
+                        return Some(CallerAuth::AppAdminStandalone);
+                    }
                     if let Ok(Some(acc)) = db.verify_session(token) {
-                        return Some(Some(acc));
+                        let is_app_admin = db.is_user_app_admin(&acc.id);
+                        return Some(CallerAuth::User {
+                            account: acc,
+                            is_app_admin,
+                        });
                     }
                 }
             }
         }
     }
     if state.verify_token(headers) {
-        return Some(None);
+        return Some(CallerAuth::PinOrOpen);
     }
     None
 }
@@ -328,6 +400,69 @@ fn resolve_token_account(
     ))
 }
 
+fn is_master_token(tok: &VerifiedBridgeToken) -> bool {
+    tok.scopes.iter().any(|s| s == "admin")
+}
+
+/// Resolves target account for a Bridge API request.
+/// - Master tokens (`admin` scope) MUST provide `X-Bridge-Account-Id` matching an existing `accounts` or `user_profiles` row.
+/// - Regular per-account tokens cannot override `X-Bridge-Account-Id` to a different account (returns 403).
+fn resolve_request_account(
+    db: &Database,
+    tok: &VerifiedBridgeToken,
+    headers: &HeaderMap,
+) -> Result<ResolvedBridgeAccount, Response> {
+    let header_acc_id = headers
+        .get("x-bridge-account-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if is_master_token(tok) {
+        let Some(target_id) = header_acc_id else {
+            return Err(bridge_error(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Master Bridge Token wajib menyertakan header X-Bridge-Account-Id.",
+            ));
+        };
+        if let Ok(Some(acc)) = db.find_account_by_id(target_id) {
+            let display = if acc.display_name.trim().is_empty() {
+                acc.username
+            } else {
+                acc.display_name
+            };
+            return Ok(ResolvedBridgeAccount {
+                account_id: acc.id,
+                account_name: display,
+            });
+        }
+        if let Ok(Some(prof)) = db.find_profile_identity(target_id) {
+            return Ok(ResolvedBridgeAccount {
+                account_name: profile_display_name(&prof, ""),
+                account_id: prof.id,
+            });
+        }
+        return Err(bridge_error(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Akun dengan X-Bridge-Account-Id tersebut tidak ditemukan.",
+        ));
+    }
+
+    let resolved = resolve_token_account(db, tok)?;
+    if let Some(target_id) = header_acc_id {
+        if target_id != resolved.account_id {
+            return Err(bridge_error(
+                StatusCode::FORBIDDEN,
+                "INSUFFICIENT_SCOPE",
+                "Token per-akun tidak boleh mengakses akun lain melalui X-Bridge-Account-Id.",
+            ));
+        }
+    }
+    Ok(resolved)
+}
+
 fn require_scope(scopes: &[String], needed: &str) -> Result<(), Response> {
     if scopes.iter().any(|s| s == needed) {
         Ok(())
@@ -460,7 +595,7 @@ pub async fn bridge_cors_middleware(req: Request, next: Next) -> Response {
                 );
                 h.insert(
                     header::ACCESS_CONTROL_ALLOW_HEADERS,
-                    HeaderValue::from_static("Content-Type, Authorization, X-Bridge-Token, Idempotency-Key"),
+                    HeaderValue::from_static("Content-Type, Authorization, X-Bridge-Token, X-Bridge-Account-Id, Idempotency-Key"),
                 );
                 h.insert(header::VARY, HeaderValue::from_static("Origin"));
             }
@@ -471,7 +606,7 @@ pub async fn bridge_cors_middleware(req: Request, next: Next) -> Response {
 }
 
 // ============================================================================
-// Token Management Handlers (Protected by existing PIN / account session auth)
+// Token Management Handlers (Protected by existing PIN / account / App Admin auth)
 // ============================================================================
 
 #[derive(Debug, Deserialize)]
@@ -488,6 +623,7 @@ pub struct BridgeTokenPublicInfo {
     pub scopes: Vec<String>,
     pub account_id: String,
     pub account_name: String,
+    pub is_master: bool,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
     pub revoked_at: Option<i64>,
@@ -499,8 +635,8 @@ pub async fn create_token_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let session_account = match authorize_admin(&state, &headers) {
-        Some(acc) => acc,
+    let caller = match authorize_admin(&state, &headers) {
+        Some(c) => c,
         None => {
             return bridge_error(
                 StatusCode::UNAUTHORIZED,
@@ -509,6 +645,7 @@ pub async fn create_token_handler(
             );
         }
     };
+    let session_account = caller.session_account().cloned();
 
     let req: CreateBridgeTokenRequest = match serde_json::from_slice(&body) {
         Ok(v) => v,
@@ -530,9 +667,9 @@ pub async fn create_token_handler(
         );
     }
 
-    let scopes = match normalize_scopes(&req.scopes) {
+    let scopes = match normalize_web_scopes(&req.scopes) {
         Ok(s) => s,
-        Err(msg) => return bridge_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg),
+        Err((status, code, msg)) => return bridge_error(status, code, msg),
     };
 
     let db = match state.db.lock() {
@@ -679,7 +816,10 @@ pub async fn list_tokens_handler(State(state): State<AppState>, headers: HeaderM
             let tokens: Vec<BridgeTokenPublicInfo> = rows
                 .into_iter()
                 .map(|r| {
-                    let live_name = if !r.account_id.is_empty() {
+                    let is_master = r.scopes.iter().any(|s| s == "admin");
+                    let live_name = if is_master {
+                        "Master Bridge (Admin)".to_string()
+                    } else if !r.account_id.is_empty() {
                         profile_names
                             .get(&r.account_id)
                             .cloned()
@@ -693,6 +833,7 @@ pub async fn list_tokens_handler(State(state): State<AppState>, headers: HeaderM
                         scopes: r.scopes,
                         account_id: r.account_id,
                         account_name: live_name,
+                        is_master,
                         created_at: r.created_at,
                         last_used_at: r.last_used_at,
                         revoked_at: r.revoked_at,
@@ -723,13 +864,16 @@ pub async fn revoke_token_handler(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if authorize_admin(&state, &headers).is_none() {
-        return bridge_error(
-            StatusCode::UNAUTHORIZED,
-            "INVALID_TOKEN",
-            "Autentikasi PIN atau sesi login diperlukan untuk mencabut token.",
-        );
-    }
+    let caller = match authorize_admin(&state, &headers) {
+        Some(c) => c,
+        None => {
+            return bridge_error(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_TOKEN",
+                "Autentikasi PIN, akun Admin Aplikasi, atau sesi login diperlukan untuk mencabut token.",
+            );
+        }
+    };
 
     let db = match state.db.lock() {
         Ok(g) => g,
@@ -741,6 +885,32 @@ pub async fn revoke_token_handler(
             );
         }
     };
+
+    match db.find_bridge_token_by_id(&id) {
+        Ok(Some(rec)) => {
+            if rec.scopes.iter().any(|s| s == "admin") && !caller.can_manage_master() {
+                return bridge_error(
+                    StatusCode::FORBIDDEN,
+                    "INSUFFICIENT_SCOPE",
+                    "Hanya pemegang lencana Admin Aplikasi atau sesi Admin yang dapat mencabut Master Bridge Token.",
+                );
+            }
+        }
+        Ok(None) => {
+            return bridge_error(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "Token Bridge tidak ditemukan.",
+            );
+        }
+        Err(_) => {
+            return bridge_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Gagal membaca metadata token integrasi.",
+            );
+        }
+    }
 
     let now = chrono::Utc::now().timestamp_millis();
     match db.revoke_bridge_token(&id, now) {
@@ -776,7 +946,7 @@ pub async fn bridge_health_handler(State(state): State<AppState>, headers: Heade
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    if let Err(resp) = require_any_scope(&tok.scopes, &["read", "write"]) {
+    if let Err(resp) = require_any_scope(&tok.scopes, &["read", "write", "admin"]) {
         return resp;
     }
 
@@ -791,6 +961,24 @@ pub async fn bridge_health_handler(State(state): State<AppState>, headers: Heade
         }
     };
 
+    let server_time = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    if is_master_token(&tok) {
+        let users_count = db.count_accounts().unwrap_or(0);
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "app": "bugar",
+                "api_version": BRIDGE_API_VERSION,
+                "scopes": tok.scopes,
+                "is_master": true,
+                "users_count": users_count,
+                "server_time": server_time
+            })),
+        )
+            .into_response();
+    }
+
     let resolved = match resolve_token_account(&db, &tok) {
         Ok(r) => r,
         Err(resp) => return resp,
@@ -803,9 +991,156 @@ pub async fn bridge_health_handler(State(state): State<AppState>, headers: Heade
             "app": "bugar",
             "api_version": BRIDGE_API_VERSION,
             "scopes": tok.scopes,
+            "is_master": false,
             "account_id": resolved.account_id,
             "account_name": resolved.account_name,
-            "server_time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            "server_time": server_time
+        })),
+    )
+        .into_response()
+}
+
+/// GET /api/bridge/v1/users (Master Bridge Token only, scope `admin`)
+pub async fn bridge_users_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let tok = match verify_bridge_token(&state, &headers) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_scope(&tok.scopes, "admin") {
+        return resp;
+    }
+
+    let db = match state.db.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return bridge_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Database sedang sibuk.",
+            );
+        }
+    };
+
+    match db.list_registered_accounts() {
+        Ok(users) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "users": users
+            })),
+        )
+            .into_response(),
+        Err(_) => bridge_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Gagal membaca daftar akun terdaftar.",
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BridgeVerifyUserRequest {
+    pub account_id: Option<String>,
+    pub username: Option<String>,
+    pub password: String,
+}
+
+/// POST /api/bridge/v1/users/verify (Master Bridge Token only, scope `admin`)
+pub async fn bridge_verify_user_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let tok = match verify_bridge_token(&state, &headers) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_scope(&tok.scopes, "admin") {
+        return resp;
+    }
+
+    let req: BridgeVerifyUserRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return bridge_error(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Format JSON tidak valid. Kirim username atau account_id beserta password.",
+            );
+        }
+    };
+
+    let acc_id = req.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let uname = req.username.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if (acc_id.is_none() && uname.is_none()) || req.password.is_empty() {
+        return bridge_error(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "Akun (username atau account_id) dan kata sandi wajib diisi.",
+        );
+    }
+
+    let db = match state.db.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return bridge_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Database sedang sibuk.",
+            );
+        }
+    };
+
+    let found = if let Some(id) = acc_id {
+        db.find_account_by_id(id)
+    } else {
+        db.find_account_by_username(uname.unwrap_or_default())
+    };
+
+    let account = match found {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            return bridge_error(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_CREDENTIALS",
+                "Username atau kata sandi Bugar tidak sesuai.",
+            );
+        }
+        Err(_) => {
+            return bridge_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Gagal memverifikasi akun.",
+            );
+        }
+    };
+
+    let input_hash = AppState::hash_password(&req.password);
+    if !constant_time_eq(input_hash.as_bytes(), account.password_hash.as_bytes()) {
+        return bridge_error(
+            StatusCode::UNAUTHORIZED,
+            "INVALID_CREDENTIALS",
+            "Username atau kata sandi Bugar tidak sesuai.",
+        );
+    }
+
+    let is_app_admin = db.is_user_app_admin(&account.id);
+    let display_name = if account.display_name.trim().is_empty() {
+        account.username.clone()
+    } else {
+        account.display_name.clone()
+    };
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "user": {
+                "id": account.id,
+                "username": account.username,
+                "display_name": display_name,
+                "is_app_admin": is_app_admin
+            }
         })),
     )
         .into_response()
@@ -859,7 +1194,7 @@ pub async fn bridge_summary_handler(
         }
     };
 
-    let resolved = match resolve_token_account(&db, &tok) {
+    let resolved = match resolve_request_account(&db, &tok, &headers) {
         Ok(r) => r,
         Err(resp) => return resp,
     };
@@ -1139,7 +1474,7 @@ pub async fn bridge_logs_handler(
         }
     };
 
-    let resolved = match resolve_token_account(&db, &tok) {
+    let resolved = match resolve_request_account(&db, &tok, &headers) {
         Ok(r) => r,
         Err(resp) => return resp,
     };

@@ -1,4 +1,5 @@
 pub mod api;
+pub mod app_admin;
 pub mod bridge;
 pub mod db;
 pub mod hdd;

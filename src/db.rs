@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, Result, Transaction};
 use std::path::{Path, PathBuf};
 use crate::models::*;
 
-const CURRENT_SCHEMA_VERSION: i32 = 4;
+const CURRENT_SCHEMA_VERSION: i32 = 5;
 
 #[derive(Debug, Clone)]
 pub struct BridgeTokenRecord {
@@ -332,6 +332,37 @@ impl Database {
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_bridge_tokens_account ON bridge_tokens(account_id);",
             [],
+        )?;
+
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO app_settings (key, value) VALUES ('max_app_admins', '3');
+
+            CREATE TABLE IF NOT EXISTS app_admins (
+                id TEXT PRIMARY KEY,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT 'Admin Aplikasi',
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_admin_grants (
+                user_id TEXT PRIMARY KEY,
+                granted_by_admin_id TEXT NOT NULL,
+                granted_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_admin_sessions (
+                token TEXT PRIMARY KEY,
+                admin_id TEXT NOT NULL,
+                username TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_app_admin_sessions_exp ON app_admin_sessions(expires_at);",
         )?;
 
         Ok(())
@@ -1488,5 +1519,295 @@ impl Database {
             }
         }
         "default-user".to_string()
+    }
+
+    /// Look up a single bridge token metadata row by ID (without token_hash)
+    pub fn find_bridge_token_by_id(&self, id: &str) -> Result<Option<BridgeTokenRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, label, scopes, account_id, account_name, created_at, last_used_at, revoked_at
+             FROM bridge_tokens
+             WHERE id = ?1
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            let scopes_json: String = row.get(2)?;
+            let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
+            Ok(Some(BridgeTokenRecord {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                scopes,
+                account_id: row.get(3)?,
+                account_name: row.get(4)?,
+                created_at: row.get(5)?,
+                last_used_at: row.get(6)?,
+                revoked_at: row.get(7)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Read maximum number of personal accounts allowed to hold the App Admin badge (CLI-configured, default 3)
+    pub fn get_max_app_admins(&self) -> i64 {
+        self.conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'max_app_admins'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(3)
+    }
+
+    /// Update maximum App Admin badge holders (called exclusively from server CLI)
+    pub fn set_max_app_admins(&self, limit: i64) -> Result<()> {
+        let clamped = limit.clamp(1, 20);
+        self.conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('max_app_admins', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![clamped.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_app_admins(&self) -> Result<usize> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM app_admins", [], |r| r.get(0))?;
+        Ok(count as usize)
+    }
+
+    /// Create or update a standalone App Admin account (separate from personal fitness accounts)
+    pub fn upsert_app_admin(
+        &self,
+        username: &str,
+        password_hash: &str,
+        display_name: &str,
+    ) -> Result<AppAdminAccount> {
+        let clean_user = username.trim();
+        let clean_name = if display_name.trim().is_empty() {
+            "Admin Aplikasi"
+        } else {
+            display_name.trim()
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        if let Some(existing) = self.find_app_admin_by_username(clean_user)? {
+            self.conn.execute(
+                "UPDATE app_admins SET password_hash = ?1, display_name = ?2 WHERE id = ?3",
+                params![password_hash, clean_name, existing.id],
+            )?;
+            return Ok(AppAdminAccount {
+                id: existing.id,
+                username: existing.username,
+                password_hash: password_hash.to_string(),
+                display_name: clean_name.to_string(),
+                created_at: existing.created_at,
+            });
+        }
+        let id = format!("adm-{}", uuid::Uuid::new_v4());
+        self.conn.execute(
+            "INSERT INTO app_admins (id, username, password_hash, display_name, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, clean_user, password_hash, clean_name, now],
+        )?;
+        Ok(AppAdminAccount {
+            id,
+            username: clean_user.to_string(),
+            password_hash: password_hash.to_string(),
+            display_name: clean_name.to_string(),
+            created_at: now,
+        })
+    }
+
+    pub fn find_app_admin_by_username(&self, username: &str) -> Result<Option<AppAdminAccount>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, username, password_hash, display_name, created_at
+             FROM app_admins
+             WHERE LOWER(username) = LOWER(?1)
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![username.trim()])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(AppAdminAccount {
+                id: row.get(0)?,
+                username: row.get(1)?,
+                password_hash: row.get(2)?,
+                display_name: row.get(3)?,
+                created_at: row.get(4)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn list_app_admins(&self) -> Result<Vec<(String, String, String, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, username, display_name, created_at FROM app_admins ORDER BY created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_app_admin_session(
+        &self,
+        admin_id: &str,
+        username: &str,
+        display_name: &str,
+    ) -> Result<String> {
+        let token = format!("admtok-{}", uuid::Uuid::new_v4());
+        let now = chrono::Utc::now().timestamp_millis();
+        let expires_at = now + (30 * 24 * 3600 * 1000);
+        let _ = self.conn.execute(
+            "DELETE FROM app_admin_sessions WHERE expires_at < ?1",
+            params![now],
+        );
+        self.conn.execute(
+            "INSERT INTO app_admin_sessions (token, admin_id, username, display_name, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![token, admin_id, username, display_name, expires_at],
+        )?;
+        Ok(token)
+    }
+
+    pub fn verify_app_admin_session(&self, token: &str) -> Result<Option<AppAdminSession>> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut stmt = self.conn.prepare(
+            "SELECT token, admin_id, username, display_name, expires_at
+             FROM app_admin_sessions
+             WHERE token = ?1 AND expires_at > ?2
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![token.trim(), now])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(AppAdminSession {
+                token: row.get(0)?,
+                admin_id: row.get(1)?,
+                username: row.get(2)?,
+                display_name: row.get(3)?,
+                expires_at: row.get(4)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn delete_app_admin_session(&self, token: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM app_admin_sessions WHERE token = ?1",
+            params![token.trim()],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_user_app_admin(&self, user_id: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM app_admin_grants WHERE user_id = ?1 LIMIT 1",
+                params![user_id.trim()],
+                |_| Ok(()),
+            )
+            .is_ok()
+    }
+
+    /// Grant App Admin badge to a personal account while enforcing CLI-configured slot limit
+    pub fn grant_app_admin_badge(&self, user_id: &str, granted_by_admin_id: &str) -> std::result::Result<(), String> {
+        let clean_uid = user_id.trim();
+        if clean_uid.is_empty() {
+            return Err("ID akun tidak valid.".to_string());
+        }
+        if self.is_user_app_admin(clean_uid) {
+            return Ok(());
+        }
+        let max_admins = self.get_max_app_admins();
+        let used: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM app_admin_grants", [], |r| r.get(0))
+            .map_err(|_| "Gagal membaca kuota Admin Aplikasi.".to_string())?;
+        if used >= max_admins {
+            return Err(format!(
+                "Batas slot pemegang lencana Admin sudah penuh ({}/{}). Cabut salah satu atau ubah batas melalui terminal server (--set-max-app-admins).",
+                used, max_admins
+            ));
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        self.conn
+            .execute(
+                "INSERT INTO app_admin_grants (user_id, granted_by_admin_id, granted_at)
+                 VALUES (?1, ?2, ?3)",
+                params![clean_uid, granted_by_admin_id, now],
+            )
+            .map_err(|_| "Gagal menautkan lencana Admin ke akun.".to_string())?;
+        Ok(())
+    }
+
+    pub fn revoke_app_admin_badge(&self, user_id_or_username: &str) -> Result<usize> {
+        let clean = user_id_or_username.trim();
+        let target_id = if let Some(acc) = self.find_account_by_username(clean)? {
+            acc.id
+        } else {
+            clean.to_string()
+        };
+        let deleted = self.conn.execute(
+            "DELETE FROM app_admin_grants WHERE user_id = ?1",
+            params![target_id],
+        )?;
+        Ok(deleted)
+    }
+
+    pub fn list_app_admin_grants(&self) -> Result<Vec<AppAdminGrantInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT g.user_id, COALESCE(a.username, g.user_id), COALESCE(a.display_name, p.name, g.user_id), g.granted_by_admin_id, g.granted_at
+             FROM app_admin_grants g
+             LEFT JOIN accounts a ON a.id = g.user_id
+             LEFT JOIN user_profiles p ON p.id = g.user_id
+             ORDER BY g.granted_at ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(AppAdminGrantInfo {
+                user_id: r.get(0)?,
+                username: r.get(1)?,
+                display_name: r.get(2)?,
+                granted_by_admin_id: r.get(3)?,
+                granted_at: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// List registered user accounts (without password_hash) for Master Bridge directory discovery
+    pub fn list_registered_accounts(&self) -> Result<Vec<RegisteredAccountInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.id, a.username, a.display_name,
+                    CASE WHEN g.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_admin
+             FROM accounts a
+             LEFT JOIN app_admin_grants g ON g.user_id = a.id
+             ORDER BY a.created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let is_admin_int: i64 = r.get(3)?;
+            Ok(RegisteredAccountInfo {
+                id: r.get(0)?,
+                username: r.get(1)?,
+                display_name: r.get(2)?,
+                has_password: true,
+                is_app_admin: is_admin_int == 1,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
     }
 }

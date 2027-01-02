@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.9 (2027-01-02)
+### Added & Changed
+- **Master Bridge Token (`scope: ["read", "write", "admin"]`)**:
+  - Satu token Master per server Bugar menggantikan kewajiban membuat token per akun keluarga untuk Bumiayu Hall.
+  - Pembuatan Master Bridge Token dikunci khusus dari terminal server (`bugar --bridge-master-create "Bumiayu Hall"`). Permintaan scope `"admin"` lewat HTTP `POST /api/bridge/v1/tokens` ditolak `403 INSUFFICIENT_SCOPE`.
+  - Endpoint Master baru: `GET /api/bridge/v1/users` (daftar akun terdaftar tanpa `password_hash`) dan `POST /api/bridge/v1/users/verify` (verifikasi kredensial constant-time).
+  - `GET /api/bridge/v1/health` mengembalikan `is_master: true` dan `users_count` untuk token Master.
+  - `GET /api/bridge/v1/summary` dan `POST /api/bridge/v1/logs` mewajibkan header `X-Bridge-Account-Id` saat menggunakan token Master (`400` jika kosong, `404` jika tidak ada); token per-akun lama menolak override ke akun lain (`403`).
+- **Akun Admin Aplikasi Terdedikasi (tanpa hak root/server)**:
+  - Migrasi SQLite idempoten (`PRAGMA user_version = 5`): tabel `app_settings` (`max_app_admins` default `3`), `app_admins`, `app_admin_grants`, dan `app_admin_sessions`.
+  - Endpoint `/api/app-admin/status`, `/api/app-admin/login`, `/api/app-admin/link`, `/api/app-admin/grants/:user_id`, dan `/api/app-admin/logout` (tanpa endpoint web untuk mengubah `max_app_admins`).
+  - Flag CLI baru: `--setup-admin`, `--admin-username`, `--admin-password`, `--admin-display-name`, `--max-app-admins`, `--set-max-app-admins`, `--app-admin-list`, `--app-admin-revoke-grant`, `--bridge-master-create`, `--bridge-token-list`, `--bridge-token-revoke`.
+  - Skrip `scripts/install-odroid.sh` kini menyertakan panduan interaktif setup awal Admin Aplikasi dan opsi pembuatan Master Bridge Token.
+- **Web UI**:
+  - Tab **Admin Aplikasi** pada `AuthModal.tsx`, kartu **Akses Admin Aplikasi** (`AppAdminCard.tsx`), lencana **Admin** pada kartu Akun Pengguna, serta lencana **Master Bridge (CLI)** dan perlindungan pencabutan pada `BridgeTokensCard.tsx`.
+
 ## v0.1.8 (2027-01-02)
 ### Added & Changed
 - **Penguncian kepemilikan akun (`account_id`) pada token Bridge API v1**:
