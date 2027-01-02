@@ -550,7 +550,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      <BridgeTokensCard />
+      <BridgeTokensCard
+        activeProfileId={profile.id}
+        activeProfileName={profile.name}
+      />
 
       {/* Logout Confirm Dialog */}
       <BottomSheet

@@ -466,18 +466,29 @@ mod tests {
 
         let db = Database::open(&db_path).expect("Gagal buka DB");
         let now = chrono::Utc::now().timestamp_millis();
-        db.create_bridge_token("bt-1", "Bumiayu Hall", &hash, &["read".to_string()], now)
-            .expect("Gagal simpan token");
+        db.create_bridge_token(
+            "bt-1",
+            "Bumiayu Hall",
+            &hash,
+            &["read".to_string()],
+            "usr-ayah",
+            "Ayah",
+            now,
+        )
+        .expect("Gagal simpan token");
 
         let listed = db.list_bridge_tokens().expect("Gagal list token");
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].1, "Bumiayu Hall");
-        assert_eq!(listed[0].2, vec!["read".to_string()]);
-        assert!(listed[0].5.is_none());
+        assert_eq!(listed[0].label, "Bumiayu Hall");
+        assert_eq!(listed[0].scopes, vec!["read".to_string()]);
+        assert_eq!(listed[0].account_id, "usr-ayah");
+        assert_eq!(listed[0].account_name, "Ayah");
+        assert!(listed[0].revoked_at.is_none());
 
         let active = db.list_active_bridge_token_hashes().expect("Gagal list hash aktif");
         assert_eq!(active.len(), 1);
-        assert_eq!(active[0].1, hash);
+        assert_eq!(active[0].token_hash, hash);
+        assert_eq!(active[0].account_id, "usr-ayah");
 
         let revoked_rows = db.revoke_bridge_token("bt-1", now + 10).expect("Gagal revoke");
         assert_eq!(revoked_rows, 1);
@@ -517,5 +528,304 @@ mod tests {
         assert!(miss.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bridge_tokens_v3_to_v4_idempotent_migration() {
+        use bugar::db::Database;
+        use rusqlite::Connection;
+
+        let dir = std::env::temp_dir().join(format!("bugar_v3_v4_mig_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("bugar.db");
+
+        // Seed legacy v3 bridge_tokens table without account_id / account_name
+        {
+            let conn = Connection::open(&db_path).expect("Gagal membuat DB v3");
+            conn.execute_batch(
+                "PRAGMA user_version = 3;
+                CREATE TABLE bridge_tokens (
+                    id TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    token_hash TEXT UNIQUE NOT NULL,
+                    scopes TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    last_used_at INTEGER,
+                    revoked_at INTEGER
+                );
+                INSERT INTO bridge_tokens (id, label, token_hash, scopes, created_at)
+                VALUES ('bt-legacy', 'Token Lama', 'hash_legacy_001', '[\"read\",\"write\"]', 1000);",
+            )
+            .expect("Gagal seed bridge_tokens v3");
+        }
+
+        let db = Database::open(&db_path).expect("Gagal migrasi v3 -> v4");
+        let tokens = db.list_bridge_tokens().expect("Gagal membaca bridge_tokens setelah migrasi");
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].id, "bt-legacy");
+        assert_eq!(tokens[0].label, "Token Lama");
+        assert_eq!(tokens[0].account_id, "");
+        assert_eq!(tokens[0].account_name, "");
+
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("bugar.db.bak-"))
+            .collect();
+        assert!(!backups.is_empty(), "Backup otomatis .bak-* harus dibuat sebelum migrasi v3 -> v4");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_bridge_multi_profile_strict_isolation_and_health() {
+        use axum::{
+            body::{to_bytes, Bytes},
+            extract::{Query, State},
+            http::{HeaderMap, HeaderValue, StatusCode},
+            response::Response,
+        };
+        use bugar::api::AppState;
+        use bugar::bridge::{
+            bridge_health_handler, bridge_logs_handler, bridge_summary_handler,
+            create_token_handler, hash_bridge_token, list_tokens_handler, SummaryQuery,
+        };
+        use bugar::db::Database;
+        use bugar::models::{SyncPayload, UserProfile};
+
+        async fn read_json(resp: Response) -> (StatusCode, serde_json::Value) {
+            let status = resp.status();
+            let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+            let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (status, val)
+        }
+
+        let base = std::env::temp_dir().join(format!("bugar_bridge_iso_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let db_path = base.join("bugar.db");
+        let hdd_dir = base.join("hdd");
+
+        let mut db = Database::open(&db_path).expect("Gagal buka DB uji");
+        let now = chrono::Utc::now().timestamp_millis();
+
+        let mut p_ayah = UserProfile::default();
+        p_ayah.id = "usr-ayah".to_string();
+        p_ayah.name = "Ayah".to_string();
+        p_ayah.updated_at = now;
+        db.apply_sync_payload(&SyncPayload {
+            profile: Some(p_ayah),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let mut p_ibu = UserProfile::default();
+        p_ibu.id = "usr-ibu".to_string();
+        p_ibu.name = "Ibu".to_string();
+        p_ibu.updated_at = now + 1;
+        db.apply_sync_payload(&SyncPayload {
+            profile: Some(p_ibu),
+            ..Default::default()
+        })
+        .unwrap();
+
+        // Also insert a legacy unbound token to verify rejection when >1 profile exists
+        db.create_bridge_token(
+            "bt-legacy",
+            "Legacy Unbound",
+            &hash_bridge_token("bhb_legacy_token"),
+            &["read".to_string(), "write".to_string()],
+            "",
+            "",
+            now,
+        )
+        .unwrap();
+
+        // And a bound token whose profile does not exist to verify 404
+        db.create_bridge_token(
+            "bt-orphan",
+            "Orphan",
+            &hash_bridge_token("bhb_orphan_token"),
+            &["read".to_string(), "write".to_string()],
+            "usr-missing",
+            "Hilang",
+            now,
+        )
+        .unwrap();
+
+        let state = AppState::new_with_secret(db, hdd_dir.to_str().unwrap(), "test-secret".to_string());
+        let empty_headers = HeaderMap::new();
+
+        // Create Token A for Ayah and Token B for Ibu
+        let (st_a, body_a) = read_json(
+            create_token_handler(
+                State(state.clone()),
+                empty_headers.clone(),
+                Bytes::from(r#"{"label":"Hall Ayah","scopes":["read","write"],"account_id":"usr-ayah"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_a, StatusCode::CREATED);
+        assert_eq!(body_a["account_id"], "usr-ayah");
+        assert_eq!(body_a["account_name"], "Ayah");
+        let tok_ayah = body_a["token"].as_str().unwrap().to_string();
+
+        let (st_b, body_b) = read_json(
+            create_token_handler(
+                State(state.clone()),
+                empty_headers.clone(),
+                Bytes::from(r#"{"label":"Hall Ibu","scopes":["read","write"],"account_id":"usr-ibu"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_b, StatusCode::CREATED);
+        assert_eq!(body_b["account_id"], "usr-ibu");
+        assert_eq!(body_b["account_name"], "Ibu");
+        let tok_ibu = body_b["token"].as_str().unwrap().to_string();
+
+        // GET /tokens returns account_id, account_name, and profiles without secrets
+        let (st_list, list_json) = read_json(
+            list_tokens_handler(State(state.clone()), empty_headers.clone()).await,
+        )
+        .await;
+        assert_eq!(st_list, StatusCode::OK);
+        let list_str = list_json.to_string();
+        assert!(!list_str.contains(&tok_ayah));
+        assert!(!list_str.contains(&tok_ibu));
+        assert!(!list_str.contains("token_hash"));
+        assert_eq!(list_json["profiles"].as_array().unwrap().len(), 2);
+
+        let mut hdr_ayah = HeaderMap::new();
+        hdr_ayah.insert("x-bridge-token", HeaderValue::from_str(&tok_ayah).unwrap());
+        let mut hdr_ibu = HeaderMap::new();
+        hdr_ibu.insert("x-bridge-token", HeaderValue::from_str(&tok_ibu).unwrap());
+
+        // /health returns correct account identity
+        let (sh_a, ha) = read_json(bridge_health_handler(State(state.clone()), hdr_ayah.clone()).await).await;
+        assert_eq!(sh_a, StatusCode::OK);
+        assert_eq!(ha["account_id"], "usr-ayah");
+        assert_eq!(ha["account_name"], "Ayah");
+
+        let (sh_b, hb) = read_json(bridge_health_handler(State(state.clone()), hdr_ibu.clone()).await).await;
+        assert_eq!(sh_b, StatusCode::OK);
+        assert_eq!(hb["account_id"], "usr-ibu");
+        assert_eq!(hb["account_name"], "Ibu");
+
+        // Write logs for Ayah and Ibu with the SAME Idempotency-Key -> no collision
+        let mut hdr_ayah_idem = hdr_ayah.clone();
+        hdr_ayah_idem.insert("idempotency-key", HeaderValue::from_static("shared-key-1"));
+        let mut hdr_ibu_idem = hdr_ibu.clone();
+        hdr_ibu_idem.insert("idempotency-key", HeaderValue::from_static("shared-key-1"));
+
+        let (wl_a, wa) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_ayah_idem.clone(),
+                Bytes::from(r#"{"date":"2027-01-02","food_logs":[{"food_name":"Nasi Goreng Ayah","calories":450}],"daily_habit_logs":[{"water_ml":600}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(wl_a, StatusCode::CREATED);
+        assert_eq!(wa["account_id"], "usr-ayah");
+        assert_eq!(wa["idempotent_replay"], false);
+
+        let (wl_b, wb) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_ibu_idem,
+                Bytes::from(r#"{"date":"2027-01-02","food_logs":[{"food_name":"Bubur Ibu","calories":280}],"daily_habit_logs":[{"water_ml":400}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(wl_b, StatusCode::CREATED);
+        assert_eq!(wb["account_id"], "usr-ibu");
+        assert_eq!(wb["idempotent_replay"], false);
+
+        // Replay Ayah with same key -> 200 idempotent_replay: true
+        let (wl_a2, wa2) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_ayah_idem,
+                Bytes::from(r#"{"date":"2027-01-02","food_logs":[{"food_name":"Nasi Goreng Ayah","calories":450}],"daily_habit_logs":[{"water_ml":600}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(wl_a2, StatusCode::OK);
+        assert_eq!(wa2["idempotent_replay"], true);
+
+        // /summary strictly isolates Ayah and Ibu
+        let (ss_a, sa) = read_json(
+            bridge_summary_handler(
+                State(state.clone()),
+                Query(SummaryQuery { date: Some("2027-01-02".to_string()) }),
+                hdr_ayah,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(ss_a, StatusCode::OK);
+        assert_eq!(sa["account_id"], "usr-ayah");
+        assert_eq!(sa["account_name"], "Ayah");
+        assert_eq!(sa["nutrition"]["count"], 1);
+        assert_eq!(sa["nutrition"]["food_logs"][0]["food_name"], "Nasi Goreng Ayah");
+        assert_eq!(sa["daily_habit"]["water_ml"], 600.0);
+
+        let (ss_b, sb) = read_json(
+            bridge_summary_handler(
+                State(state.clone()),
+                Query(SummaryQuery { date: Some("2027-01-02".to_string()) }),
+                hdr_ibu,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(ss_b, StatusCode::OK);
+        assert_eq!(sb["account_id"], "usr-ibu");
+        assert_eq!(sb["account_name"], "Ibu");
+        assert_eq!(sb["nutrition"]["count"], 1);
+        assert_eq!(sb["nutrition"]["food_logs"][0]["food_name"], "Bubur Ibu");
+        assert_eq!(sb["daily_habit"]["water_ml"], 400.0);
+
+        // Legacy unbound token rejected when >1 profile exists
+        let mut hdr_legacy = HeaderMap::new();
+        hdr_legacy.insert("x-bridge-token", HeaderValue::from_static("bhb_legacy_token"));
+        let (st_leg, leg_json) = read_json(bridge_health_handler(State(state.clone()), hdr_legacy).await).await;
+        assert_eq!(st_leg, StatusCode::UNAUTHORIZED);
+        assert_eq!(leg_json["error_code"], "INVALID_TOKEN");
+
+        // Orphan bound token returns 404 NOT_FOUND on /health, /summary, and /logs
+        let mut hdr_orphan = HeaderMap::new();
+        hdr_orphan.insert("x-bridge-token", HeaderValue::from_static("bhb_orphan_token"));
+        let (st_o1, o1) = read_json(bridge_health_handler(State(state.clone()), hdr_orphan.clone()).await).await;
+        assert_eq!(st_o1, StatusCode::NOT_FOUND);
+        assert_eq!(o1["error_code"], "NOT_FOUND");
+        let (st_o2, _) = read_json(
+            bridge_summary_handler(
+                State(state.clone()),
+                Query(SummaryQuery { date: Some("2027-01-02".to_string()) }),
+                hdr_orphan.clone(),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_o2, StatusCode::NOT_FOUND);
+        let (st_o3, _) = read_json(
+            bridge_logs_handler(
+                State(state.clone()),
+                hdr_orphan,
+                Bytes::from(r#"{"date":"2027-01-02","daily_habit_logs":[{"water_ml":250}]}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st_o3, StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

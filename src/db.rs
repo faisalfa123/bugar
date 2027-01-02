@@ -2,7 +2,35 @@ use rusqlite::{params, Connection, Result, Transaction};
 use std::path::{Path, PathBuf};
 use crate::models::*;
 
-const CURRENT_SCHEMA_VERSION: i32 = 3;
+const CURRENT_SCHEMA_VERSION: i32 = 4;
+
+#[derive(Debug, Clone)]
+pub struct BridgeTokenRecord {
+    pub id: String,
+    pub label: String,
+    pub scopes: Vec<String>,
+    pub account_id: String,
+    pub account_name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveBridgeTokenHash {
+    pub id: String,
+    pub token_hash: String,
+    pub scopes: Vec<String>,
+    pub account_id: String,
+    pub account_name: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ProfileIdentity {
+    pub id: String,
+    pub name: String,
+    pub username: Option<String>,
+}
 
 pub struct Database {
     conn: Connection,
@@ -235,6 +263,8 @@ impl Database {
                 label TEXT NOT NULL,
                 token_hash TEXT UNIQUE NOT NULL,
                 scopes TEXT NOT NULL,
+                account_id TEXT NOT NULL DEFAULT '',
+                account_name TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER,
                 revoked_at INTEGER
@@ -270,6 +300,39 @@ impl Database {
                 [],
             )?;
         }
+
+        // Safe idempotent migration for v0.1.7 bridge_tokens without account_id / account_name
+        let (has_bridge_account_id, has_bridge_account_name) = {
+            let mut stmt = self.conn.prepare("PRAGMA table_info(bridge_tokens)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut found_id = false;
+            let mut found_name = false;
+            for col in cols {
+                let name = col?;
+                if name == "account_id" {
+                    found_id = true;
+                } else if name == "account_name" {
+                    found_name = true;
+                }
+            }
+            (found_id, found_name)
+        };
+        if !has_bridge_account_id {
+            self.conn.execute(
+                "ALTER TABLE bridge_tokens ADD COLUMN account_id TEXT NOT NULL DEFAULT '';",
+                [],
+            )?;
+        }
+        if !has_bridge_account_name {
+            self.conn.execute(
+                "ALTER TABLE bridge_tokens ADD COLUMN account_name TEXT NOT NULL DEFAULT '';",
+                [],
+            )?;
+        }
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bridge_tokens_account ON bridge_tokens(account_id);",
+            [],
+        )?;
 
         Ok(())
     }
@@ -1234,35 +1297,39 @@ impl Database {
         label: &str,
         token_hash: &str,
         scopes: &[String],
+        account_id: &str,
+        account_name: &str,
         created_at: i64,
     ) -> Result<()> {
         let scopes_json = serde_json::to_string(scopes).unwrap_or_else(|_| "[]".to_string());
         self.conn.execute(
-            "INSERT INTO bridge_tokens (id, label, token_hash, scopes, created_at, last_used_at, revoked_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL)",
-            params![id, label, token_hash, scopes_json, created_at],
+            "INSERT INTO bridge_tokens (id, label, token_hash, scopes, account_id, account_name, created_at, last_used_at, revoked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)",
+            params![id, label, token_hash, scopes_json, account_id, account_name, created_at],
         )?;
         Ok(())
     }
 
     /// List all bridge tokens without returning token_hash or any secret material
-    pub fn list_bridge_tokens(&self) -> Result<Vec<(String, String, Vec<String>, i64, Option<i64>, Option<i64>)>> {
+    pub fn list_bridge_tokens(&self) -> Result<Vec<BridgeTokenRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, label, scopes, created_at, last_used_at, revoked_at
+            "SELECT id, label, scopes, account_id, account_name, created_at, last_used_at, revoked_at
              FROM bridge_tokens
              ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             let scopes_json: String = row.get(2)?;
             let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
+            Ok(BridgeTokenRecord {
+                id: row.get(0)?,
+                label: row.get(1)?,
                 scopes,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-            ))
+                account_id: row.get(3)?,
+                account_name: row.get(4)?,
+                created_at: row.get(5)?,
+                last_used_at: row.get(6)?,
+                revoked_at: row.get(7)?,
+            })
         })?;
         let mut out = Vec::new();
         for item in rows {
@@ -1272,16 +1339,65 @@ impl Database {
     }
 
     /// Return all non-revoked bridge tokens with hashes for constant-time verification
-    pub fn list_active_bridge_token_hashes(&self) -> Result<Vec<(String, String, Vec<String>)>> {
+    pub fn list_active_bridge_token_hashes(&self) -> Result<Vec<ActiveBridgeTokenHash>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, token_hash, scopes
+            "SELECT id, token_hash, scopes, account_id, account_name
              FROM bridge_tokens
              WHERE revoked_at IS NULL",
         )?;
         let rows = stmt.query_map([], |row| {
             let scopes_json: String = row.get(2)?;
             let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
-            Ok((row.get(0)?, row.get(1)?, scopes))
+            Ok(ActiveBridgeTokenHash {
+                id: row.get(0)?,
+                token_hash: row.get(1)?,
+                scopes,
+                account_id: row.get(3)?,
+                account_name: row.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// Look up a single user profile identity joined with optional account username
+    pub fn find_profile_identity(&self, account_id: &str) -> Result<Option<ProfileIdentity>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, a.username
+             FROM user_profiles p
+             LEFT JOIN accounts a ON a.id = p.id
+             WHERE p.id = ?1
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![account_id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(ProfileIdentity {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                username: row.get(2)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// List all user profile identities joined with optional account usernames
+    pub fn list_profile_identities(&self) -> Result<Vec<ProfileIdentity>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, a.username
+             FROM user_profiles p
+             LEFT JOIN accounts a ON a.id = p.id
+             ORDER BY p.updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ProfileIdentity {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                username: row.get(2)?,
+            })
         })?;
         let mut out = Vec::new();
         for item in rows {

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Key, Copy, Check, Trash, Plus } from '@phosphor-icons/react';
+import { Key, Copy, Check, Trash, Plus, Warning } from '@phosphor-icons/react';
 import { syncService } from '../../services/syncService';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 
@@ -7,9 +7,22 @@ interface BridgeTokenItem {
   id: string;
   label: string;
   scopes: string[];
+  account_id: string;
+  account_name: string;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
+}
+
+interface BridgeProfileOption {
+  id: string;
+  name: string;
+  username?: string | null;
+}
+
+interface BridgeTokensCardProps {
+  activeProfileId?: string;
+  activeProfileName?: string;
 }
 
 function buildAuthHeaders(): Record<string, string> {
@@ -17,7 +30,8 @@ function buildAuthHeaders(): Record<string, string> {
   const pinToken = syncService.getAuthToken();
   const accountToken =
     typeof localStorage !== 'undefined' ? localStorage.getItem('bugar_account_token') : null;
-  const bearer = pinToken || accountToken;
+  const usablePin = pinToken && pinToken !== 'open-access' ? pinToken : null;
+  const bearer = usablePin || accountToken || pinToken;
   if (bearer) {
     headers['Authorization'] = `Bearer ${bearer}`;
   }
@@ -36,19 +50,36 @@ function formatTime(ms: number | null): string {
   }
 }
 
-export const BridgeTokensCard: React.FC = () => {
+function formatProfileLabel(p: BridgeProfileOption): string {
+  const base = p.name.trim() || p.username?.trim() || p.id;
+  if (p.username && p.username.trim() && p.username.trim().toLowerCase() !== base.toLowerCase()) {
+    return `${base} (@${p.username.trim()})`;
+  }
+  return base;
+}
+
+export const BridgeTokensCard: React.FC<BridgeTokensCardProps> = ({
+  activeProfileId,
+  activeProfileName,
+}) => {
   const [tokens, setTokens] = useState<BridgeTokenItem[]>([]);
+  const [profiles, setProfiles] = useState<BridgeProfileOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Create form
   const [label, setLabel] = useState('');
+  const [selectedAccountId, setSelectedAccountId] = useState(activeProfileId || '');
   const [allowRead, setAllowRead] = useState(true);
   const [allowWrite, setAllowWrite] = useState(true);
   const [creating, setCreating] = useState(false);
 
   // One-time raw token reveal
-  const [newToken, setNewToken] = useState<{ label: string; value: string } | null>(null);
+  const [newToken, setNewToken] = useState<{
+    label: string;
+    value: string;
+    accountName: string;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Revoke confirmation
@@ -69,16 +100,29 @@ export const BridgeTokensCard: React.FC = () => {
           data?.message || 'Tidak dapat memuat daftar token. Pastikan PIN atau akun sudah masuk.'
         );
         setTokens([]);
+        setProfiles([]);
       } else {
         setTokens(Array.isArray(data.tokens) ? data.tokens : []);
+        const nextProfiles: BridgeProfileOption[] = Array.isArray(data.profiles)
+          ? data.profiles
+          : [];
+        setProfiles(nextProfiles);
+        setSelectedAccountId((prev) => {
+          if (prev && nextProfiles.some((p) => p.id === prev)) return prev;
+          if (activeProfileId && nextProfiles.some((p) => p.id === activeProfileId)) {
+            return activeProfileId;
+          }
+          return nextProfiles[0]?.id || '';
+        });
       }
     } catch {
       setErrorMsg('Server BUGAR tidak terjangkau untuk memuat token Bridge.');
       setTokens([]);
+      setProfiles([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId]);
 
   useEffect(() => {
     loadTokens();
@@ -95,6 +139,10 @@ export const BridgeTokensCard: React.FC = () => {
       setErrorMsg('Isi label token terlebih dahulu (contoh: Bumiayu Hall).');
       return;
     }
+    if (!selectedAccountId) {
+      setErrorMsg('Pilih akun atau profil yang akan diikat ke token ini.');
+      return;
+    }
     if (scopes.length === 0) {
       setErrorMsg('Pilih minimal satu izin (Baca atau Tulis).');
       return;
@@ -107,13 +155,21 @@ export const BridgeTokensCard: React.FC = () => {
       const res = await fetch(`${base}/api/bridge/v1/tokens`, {
         method: 'POST',
         headers: buildAuthHeaders(),
-        body: JSON.stringify({ label: cleanLabel, scopes }),
+        body: JSON.stringify({
+          label: cleanLabel,
+          scopes,
+          account_id: selectedAccountId,
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok || !data?.token) {
         setErrorMsg(data?.message || 'Gagal membuat token Bridge.');
       } else {
-        setNewToken({ label: data.label, value: data.token });
+        setNewToken({
+          label: data.label,
+          value: data.token,
+          accountName: data.account_name || activeProfileName || selectedAccountId,
+        });
         setCopied(false);
         setLabel('');
         await loadTokens();
@@ -142,10 +198,13 @@ export const BridgeTokensCard: React.FC = () => {
     setErrorMsg(null);
     try {
       const base = syncService.getServerUrl();
-      const res = await fetch(`${base}/api/bridge/v1/tokens/${encodeURIComponent(revokeTarget.id)}`, {
-        method: 'DELETE',
-        headers: buildAuthHeaders(),
-      });
+      const res = await fetch(
+        `${base}/api/bridge/v1/tokens/${encodeURIComponent(revokeTarget.id)}`,
+        {
+          method: 'DELETE',
+          headers: buildAuthHeaders(),
+        }
+      );
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
         setErrorMsg(data?.message || 'Gagal mencabut token Bridge.');
@@ -161,6 +220,7 @@ export const BridgeTokensCard: React.FC = () => {
   };
 
   const activeTokens = tokens.filter((t) => !t.revoked_at);
+  const hasLegacyUnboundToken = activeTokens.some((t) => !t.account_id);
 
   return (
     <section className="card-surface rounded-2xl p-5 space-y-4">
@@ -171,7 +231,7 @@ export const BridgeTokensCard: React.FC = () => {
         <div className="min-w-0">
           <h3 className="text-base font-extrabold text-ink">Bridge API (Bumiayu Hall)</h3>
           <p className="text-xs text-ink-2 mt-0.5 leading-relaxed">
-            Buat token akses terbatas agar asisten lokal Bumiayu Hall dapat membaca ringkasan dan menyimpan catatan setelah konfirmasi Anda.
+            Buat token akses terikat ke satu akun atau profil keluarga agar asisten Bumiayu Hall hanya membaca dan mencatat data milik profil tersebut.
           </p>
         </div>
       </div>
@@ -186,7 +246,7 @@ export const BridgeTokensCard: React.FC = () => {
       {newToken && (
         <div className="p-3.5 rounded-xl bg-warning-soft border border-warning/30 space-y-2.5" role="status">
           <p className="text-xs font-extrabold text-warning">
-            Token baru untuk &ldquo;{newToken.label}&rdquo; hanya ditampilkan sekali. Simpan sekarang.
+            Token baru untuk &ldquo;{newToken.label}&rdquo; (Akun: {newToken.accountName}) hanya ditampilkan sekali. Simpan sekarang.
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -218,22 +278,69 @@ export const BridgeTokensCard: React.FC = () => {
 
       {/* Create token form */}
       <form onSubmit={handleCreate} className="space-y-3 pt-1">
-        <div className="flex flex-col sm:flex-row gap-2">
-          <label htmlFor="bridge-token-label" className="sr-only">
-            Label Token Bridge
-          </label>
-          <input
-            id="bridge-token-label"
-            type="text"
-            maxLength={80}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Label token (contoh: Bumiayu Hall)"
-            className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-xs font-semibold text-ink"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label htmlFor="bridge-token-label" className="block text-xs font-bold text-ink-2 mb-1">
+              Label Token
+            </label>
+            <input
+              id="bridge-token-label"
+              type="text"
+              maxLength={80}
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="Contoh: Bumiayu Hall - Ayah"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-xs font-semibold text-ink"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="bridge-token-account" className="block text-xs font-bold text-ink-2 mb-1">
+              Akun / Profil Terkait
+            </label>
+            <select
+              id="bridge-token-account"
+              value={selectedAccountId}
+              onChange={(e) => setSelectedAccountId(e.target.value)}
+              disabled={profiles.length === 0}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-surface-2 border border-line text-base sm:text-xs font-semibold text-ink disabled:opacity-60"
+            >
+              {profiles.length === 0 ? (
+                <option value="">Belum ada profil di server</option>
+              ) : (
+                profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {formatProfileLabel(p)}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-ink">
+            <label className="inline-flex items-center gap-2 cursor-pointer min-h-[32px]">
+              <input
+                type="checkbox"
+                checked={allowRead}
+                onChange={(e) => setAllowRead(e.target.checked)}
+              />
+              <span className="font-semibold">Baca ringkasan (read)</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer min-h-[32px]">
+              <input
+                type="checkbox"
+                checked={allowWrite}
+                onChange={(e) => setAllowWrite(e.target.checked)}
+              />
+              <span className="font-semibold">Simpan catatan (write)</span>
+            </label>
+          </div>
+
           <button
             type="submit"
-            disabled={creating}
+            disabled={creating || profiles.length === 0}
             className="min-h-[44px] px-4 rounded-xl bg-ink text-surface font-bold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
           >
             <Plus size={15} weight="bold" aria-hidden="true" />
@@ -241,64 +348,77 @@ export const BridgeTokensCard: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-xs text-ink">
-          <label className="inline-flex items-center gap-2 cursor-pointer min-h-[32px]">
-            <input
-              type="checkbox"
-              checked={allowRead}
-              onChange={(e) => setAllowRead(e.target.checked)}
-            />
-            <span className="font-semibold">Baca ringkasan (read)</span>
-          </label>
-          <label className="inline-flex items-center gap-2 cursor-pointer min-h-[32px]">
-            <input
-              type="checkbox"
-              checked={allowWrite}
-              onChange={(e) => setAllowWrite(e.target.checked)}
-            />
-            <span className="font-semibold">Simpan catatan (write)</span>
-          </label>
-        </div>
+        {!loading && profiles.length === 0 && (
+          <p className="text-xs text-ink-2">
+            Simpan profil terlebih dahulu atau klik Sinkronkan di atas agar akun muncul di daftar pilihan.
+          </p>
+        )}
       </form>
 
       {/* Token list */}
-      <div className="pt-3 border-t border-line space-y-2">
+      <div className="pt-3 border-t border-line space-y-2.5">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-bold text-ink-2">
             Token Aktif ({activeTokens.length})
           </h4>
         </div>
 
+        {hasLegacyUnboundToken && (
+          <div className="p-3 rounded-xl bg-warning-soft border border-warning/30 text-warning text-xs font-semibold flex items-start gap-2" role="note">
+            <Warning size={16} weight="bold" className="shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Ada token lama yang belum terikat ke akun tertentu. Untuk isolasi penuh antar anggota keluarga, buat token baru per akun lalu cabut token lama.
+            </span>
+          </div>
+        )}
+
         {loading ? (
           <p className="text-xs text-ink-2 py-2">Memuat daftar token...</p>
         ) : activeTokens.length === 0 ? (
           <p className="text-xs text-ink-2 py-2">
-            Belum ada token Bridge aktif. Buat token di atas untuk mulai menghubungkan Bumiayu Hall.
+            Belum ada token Bridge aktif. Pilih profil lalu buat token di atas untuk mulai menghubungkan Bumiayu Hall.
           </p>
         ) : (
           <ul className="space-y-2">
-            {activeTokens.map((t) => (
-              <li
-                key={t.id}
-                className="p-3 rounded-xl bg-surface-2 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-ink truncate">{t.label}</p>
-                  <p className="text-xs text-ink-2 mt-0.5">
-                    Izin: {t.scopes.join(', ')} · Terakhir dipakai: {formatTime(t.last_used_at)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRevokeTarget(t)}
-                  aria-label={`Cabut token ${t.label}`}
-                  className="min-h-[40px] px-3 rounded-xl bg-danger-soft text-danger text-xs font-bold inline-flex items-center gap-1 shrink-0 hover:opacity-90"
+            {activeTokens.map((t) => {
+              const isBound = Boolean(t.account_id);
+              const badgeText = isBound
+                ? t.account_name || t.account_id
+                : 'Belum terikat akun (token lama)';
+              return (
+                <li
+                  key={t.id}
+                  className="p-3 rounded-xl bg-surface-2 flex items-center justify-between gap-3"
                 >
-                  <Trash size={14} weight="bold" aria-hidden="true" />
-                  <span>Cabut</span>
-                </button>
-              </li>
-            ))}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-ink truncate">{t.label}</p>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                          isBound
+                            ? 'bg-secondary-soft text-secondary'
+                            : 'bg-warning-soft text-warning'
+                        }`}
+                      >
+                        {badgeText}
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-2">
+                      Izin: {t.scopes.join(', ')} · Terakhir dipakai: {formatTime(t.last_used_at)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRevokeTarget(t)}
+                    aria-label={`Cabut token ${t.label}`}
+                    className="min-h-[40px] px-3 rounded-xl bg-danger-soft text-danger text-xs font-bold inline-flex items-center gap-1 shrink-0 hover:opacity-90"
+                  >
+                    <Trash size={14} weight="bold" aria-hidden="true" />
+                    <span>Cabut</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

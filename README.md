@@ -78,7 +78,7 @@ Kompilasi Rust untuk arsitektur ARM64 membutuhkan CPU dan waktu yang cukup inten
 
 Untuk mengaktifkan fitur instalasi **PWA (Add to Home Screen)** di iOS Safari dan Android Chrome, koneksi HTTPS diperlukan:
 
-### Opsi 1: Cloudflare Tunnel (`cloudflared`) — Gratis & Publik
+### Opsi 1: Cloudflare Tunnel (`cloudflared`) - Gratis & Publik
 1. Pasang `cloudflared` di ODROID-C2:
    ```bash
    sudo apt install cloudflared
@@ -89,7 +89,7 @@ Untuk mengaktifkan fitur instalasi **PWA (Add to Home Screen)** di iOS Safari da
    ```
 3. Buka URL HTTPS yang diberikan di Safari (iOS) atau Chrome (Android) -> Tekan **Share** -> **Add to Home Screen (Tambahkan ke Layar Utama)**.
 
-### Opsi 2: Tailscale — Jaringan Pribadi Aman
+### Opsi 2: Tailscale - Jaringan Pribadi Aman
 1. Pasang Tailscale di ODROID-C2 dan aktifkan HTTPS MagicDNS:
    ```bash
    curl -fsSL https://tailscale.com/install.sh | sh
@@ -214,19 +214,23 @@ Frontend akan secara otomatis menampilkan **Keypad Layar Kunci PIN** yang elegan
 
 ---
 
-## 🔗 REST JSON Bridge API (`/api/bridge/v1/`) — Integrasi Bumiayu Hall
+## 🔗 REST JSON Bridge API (`/api/bridge/v1/`) - Integrasi Bumiayu Hall (v0.1.8)
 
-BUGAR menyediakan Bridge API ringan dengan **Scoped Integration Token** (`X-Bridge-Token`, disimpan sebagai hash **SHA-256** di SQLite), **idempotency 30 hari** (`Idempotency-Key` / `client_entry_id`), dan **CORS lokal ketat** (`localhost`, `127.0.0.1`, `192.168.*.*`, `100.*.*.*`, atau env `BRIDGE_ALLOWED_ORIGINS`).
+BUGAR menyediakan Bridge API ringan dengan **Scoped Integration Token** (`X-Bridge-Token`, disimpan sebagai hash **SHA-256** di SQLite) yang terikat langsung ke `account_id` (`user_profiles.id`), **idempotency 30 hari per akun** (`Idempotency-Key` / `client_entry_id`), dan **CORS lokal ketat** (`localhost`, `127.0.0.1`, `192.168.*.*`, `100.*.*.*`, atau env `BRIDGE_ALLOWED_ORIGINS`).
 
 ### Manajemen Token (auth PIN / sesi login existing bila `BUGAR_PIN` aktif, atau via UI Pengaturan -> Bridge API)
-- `POST /api/bridge/v1/tokens` — membuat token baru (`bhb_...`, hanya ditampilkan sekali).
-- `GET /api/bridge/v1/tokens` — daftar token tanpa hash/secret.
-- `DELETE /api/bridge/v1/tokens/:id` — mencabut token (`revoked_at`).
+- `POST /api/bridge/v1/tokens` - membuat token baru (`bhb_...`, hanya ditampilkan sekali). Menerima field opsional `account_id` (atau memakai profil sesi aktif / profil tunggal) dan memvalidasi keberadaannya di `user_profiles`.
+- `GET /api/bridge/v1/tokens` - daftar token (`account_id`, `account_name`, `scopes`, waktu terakhir dipakai) dan daftar `profiles`, tanpa `token_hash` maupun secret.
+- `DELETE /api/bridge/v1/tokens/:id` - mencabut token (`revoked_at`).
 
 ### Endpoint Integrasi (wajib header `X-Bridge-Token`)
-- `GET /api/bridge/v1/health` (scope: `read` atau `write`)
-- `GET /api/bridge/v1/summary?date=YYYY-MM-DD` (scope: `read`)
-- `POST /api/bridge/v1/logs` (scope: `write`, dukung `Idempotency-Key` / `client_entry_id`)
+- `GET /api/bridge/v1/health` (scope: `read` atau `write`) - mengembalikan status, `scopes`, `account_id`, dan `account_name`.
+- `GET /api/bridge/v1/summary?date=YYYY-MM-DD` (scope: `read`) - hanya membaca data milik `account_id` token tersebut.
+- `POST /api/bridge/v1/logs` (scope: `write`, dukung `Idempotency-Key` / `client_entry_id`) - hanya menulis log ke `account_id` token tersebut dengan idempotency key terisolasi per akun.
+
+### Kompatibilitas Token Lama (v0.1.7)
+- Token lama dengan `account_id` kosong tetap diizinkan sementara hanya jika server memiliki profil tunggal. Jika terdapat lebih dari satu profil, request ditolak `401 INVALID_TOKEN` dan UI Pengaturan menampilkan peringatan untuk membuat token baru per akun.
+- Jika `account_id` yang terikat pada token sudah tidak ada di `user_profiles`, endpoint mengembalikan `404 NOT_FOUND`.
 
 Format error seragam:
 ```json
